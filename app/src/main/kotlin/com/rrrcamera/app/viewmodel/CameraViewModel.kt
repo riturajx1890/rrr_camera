@@ -25,16 +25,13 @@ class CameraViewModel(
     private val switchLensUseCase: SwitchLensUseCase
 ) : ViewModel() {
 
+    // config.mode is the single source of truth for the selected mode — it's
+    // what CameraEngine actually binds against, so the UI reads it directly
+    // rather than tracking a second, disconnected "selected mode" here.
     val config: StateFlow<CameraConfig> = cameraRepository.config
-
-    private val _selectedMode = MutableStateFlow(CaptureMode.PHOTO)
-    val selectedMode: StateFlow<CaptureMode> = _selectedMode.asStateFlow()
 
     private val _isCapturing = MutableStateFlow(false)
     val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
-
-    private val _isRecording = MutableStateFlow(false)
-    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
     private val _gridEnabled = MutableStateFlow(false)
     val gridEnabled: StateFlow<Boolean> = _gridEnabled.asStateFlow()
@@ -43,7 +40,7 @@ class CameraViewModel(
     val lastCapturedPhoto: StateFlow<MediaItem.Photo?> = _lastCapturedPhoto.asStateFlow()
 
     fun selectMode(mode: CaptureMode) {
-        _selectedMode.value = mode
+        cameraRepository.setMode(mode)
     }
 
     fun capturePhoto() {

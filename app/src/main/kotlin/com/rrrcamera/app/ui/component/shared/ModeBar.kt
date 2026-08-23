@@ -24,12 +24,13 @@ private val MODES = listOf(
     CaptureMode.PRO to AppStrings.MODE_PRO
 )
 
-/** Only Photo is wired to a real capture pipeline through Step 09 — the rest are inert labels. */
+/** Photo and Video are wired to real capture pipelines — Portrait/Night/Pro are still inert labels. */
 @Composable
 fun ModeBar(
     selectedMode: CaptureMode,
     onModeSelected: (CaptureMode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRecording: Boolean = false
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -37,7 +38,9 @@ fun ModeBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         MODES.forEach { (mode, label) ->
-            val isEnabled = mode == CaptureMode.PHOTO
+            // Frozen mid-recording — rebinding the session (unbindAll) while a
+            // Recording is active would corrupt or crash the in-progress clip.
+            val isEnabled = (mode == CaptureMode.PHOTO || mode == CaptureMode.VIDEO) && !isRecording
             val isSelected = mode == selectedMode
             Text(
                 text = label,

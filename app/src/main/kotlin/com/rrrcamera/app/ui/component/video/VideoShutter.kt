@@ -1,0 +1,54 @@
+package com.rrrcamera.app.ui.component.video
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.rrrcamera.app.ui.theme.CameraRecordRed
+import com.rrrcamera.app.ui.theme.CameraShutterWhite
+
+private val OUTER_DIAMETER = 72.dp
+private val CIRCLE_INSET = 12.dp
+private val SQUARE_INSET = 24.dp
+private val SQUARE_CORNER = 6.dp
+
+@Composable
+fun VideoShutter(
+    onStartRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    isRecording: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(OUTER_DIAMETER)
+            .clip(CircleShape)
+            .border(width = 4.dp, color = CameraShutterWhite, shape = CircleShape)
+            .clickable { if (isRecording) onStopRecording() else onStartRecording() },
+        contentAlignment = Alignment.Center
+    ) {
+        if (isRecording) {
+            Box(
+                modifier = Modifier
+                    .size(OUTER_DIAMETER - SQUARE_INSET)
+                    .clip(RoundedCornerShape(SQUARE_CORNER))
+                    .background(CameraRecordRed)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(OUTER_DIAMETER - CIRCLE_INSET)
+                    .clip(CircleShape)
+                    .background(CameraRecordRed)
+            )
+        }
+    }
+}

@@ -8,10 +8,12 @@ import androidx.navigation.compose.rememberNavController
 import com.rrrcamera.app.core.constants.AppRoutes
 import com.rrrcamera.app.ui.screen.CameraScreen
 import com.rrrcamera.app.viewmodel.CameraViewModel
+import com.rrrcamera.app.viewmodel.VideoViewModel
 
 @Composable
 fun RRRNavHost(
     cameraViewModel: CameraViewModel,
+    videoViewModel: VideoViewModel,
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
@@ -21,7 +23,7 @@ fun RRRNavHost(
         modifier = modifier
     ) {
         composable(AppRoutes.CAMERA) {
-            CameraScreen(cameraViewModel = cameraViewModel)
+            CameraScreen(cameraViewModel = cameraViewModel, videoViewModel = videoViewModel)
         }
     }
 }

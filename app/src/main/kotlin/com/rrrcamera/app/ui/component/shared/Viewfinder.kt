@@ -29,9 +29,10 @@ fun Viewfinder(
 
     // CameraX's bindToLifecycle ties the session to lifecycleOwner itself
     // (auto stop/resume on background/foreground) — no manual teardown here.
-    // Re-keyed on config.lens so a lens switch (front/back) actually rebinds
-    // the session instead of only updating inert state.
-    LaunchedEffect(lifecycleOwner, config.lens) {
+    // Re-keyed on config.lens and config.mode so a lens switch or a Photo<->
+    // Video mode change actually rebinds the session (different use cases
+    // are bound per mode) instead of only updating inert state.
+    LaunchedEffect(lifecycleOwner, config.lens, config.mode) {
         cameraViewModel.startCamera(lifecycleOwner, previewView.surfaceProvider)
     }
 

@@ -42,4 +42,25 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
         }
         MediaItem.Photo(uri, uri.lastPathSegment.orEmpty(), System.currentTimeMillis(), 0, 0)
     }
+
+    override suspend fun readVideo(uri: Uri): MediaItem.Video = withContext(Dispatchers.IO) {
+        val projection = arrayOf(
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.DURATION
+        )
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val name = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME))
+                val dateTaken = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN))
+                val width = cursor.getInt(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH))
+                val height = cursor.getInt(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT))
+                val duration = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION))
+                return@withContext MediaItem.Video(uri, name, dateTaken, width, height, duration)
+            }
+        }
+        MediaItem.Video(uri, uri.lastPathSegment.orEmpty(), System.currentTimeMillis(), 0, 0, 0)
+    }
 }

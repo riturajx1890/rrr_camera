@@ -24,22 +24,31 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.camera.VideoRecorder
 import com.rrrcamera.app.core.constants.AppStrings
 import com.rrrcamera.app.data.repository.CameraRepositoryImpl
 import com.rrrcamera.app.data.repository.GalleryRepositoryImpl
 import com.rrrcamera.app.domain.usecase.CapturePhotoUseCase
+import com.rrrcamera.app.domain.usecase.RecordVideoUseCase
 import com.rrrcamera.app.domain.usecase.SwitchLensUseCase
 import com.rrrcamera.app.ui.navigation.RRRNavHost
 import com.rrrcamera.app.ui.theme.RRRCameraTheme
 import com.rrrcamera.app.viewmodel.CameraViewModel
+import com.rrrcamera.app.viewmodel.VideoViewModel
 
 class MainActivity : ComponentActivity() {
+
+    // Shared across both ViewModels — CameraViewModel binds this CameraEngine's
+    // session, and VideoViewModel's RecordVideoUseCase must record against
+    // that same bound session, not a second, never-bound engine instance.
+    private val cameraEngine by lazy { CameraEngine(applicationContext) }
+    private val videoRecorder by lazy { VideoRecorder(applicationContext) }
+    private val cameraRepository by lazy { CameraRepositoryImpl(cameraEngine, videoRecorder) }
+    private val galleryRepository by lazy { GalleryRepositoryImpl(applicationContext) }
 
     private val cameraViewModel: CameraViewModel by viewModels {
         viewModelFactory {
             initializer {
-                val cameraRepository = CameraRepositoryImpl(CameraEngine(applicationContext))
-                val galleryRepository = GalleryRepositoryImpl(applicationContext)
                 CameraViewModel(
                     cameraRepository,
                     CapturePhotoUseCase(cameraRepository, galleryRepository),
@@ -49,10 +58,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val videoViewModel: VideoViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                VideoViewModel(RecordVideoUseCase(cameraRepository), galleryRepository)
+            }
+        }
+    }
+
     private var hasCameraPermission by mutableStateOf(false)
 
-    private val requestCameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasCameraPermission = granted
+    private val requestPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        hasCameraPermission = grants[Manifest.permission.CAMERA] == true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,8 +78,10 @@ class MainActivity : ComponentActivity() {
 
         hasCameraPermission =
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (!hasCameraPermission) {
-            requestCameraPermission.launch(Manifest.permission.CAMERA)
+        val hasAudioPermission =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!hasCameraPermission || !hasAudioPermission) {
+            requestPermissions.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
         }
 
         setContent {
@@ -72,7 +91,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     if (hasCameraPermission) {
-                        RRRNavHost(cameraViewModel = cameraViewModel)
+                        RRRNavHost(cameraViewModel = cameraViewModel, videoViewModel = videoViewModel)
                     } else {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(AppStrings.PERMISSION_CAMERA_RATIONALE)
