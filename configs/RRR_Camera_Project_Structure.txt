@@ -1,0 +1,447 @@
+================================================================================
+  RRR CAMERA — COMPLETE PROJECT FILE STRUCTURE
+  Architecture: MVVM (Model - View - ViewModel)
+  Framework: Jetpack Compose + Kotlin (100% Native Android, no Flutter)
+  App Name: RRR Camera
+  Author: Ritu Raj Rudra
+================================================================================
+
+ARCHITECTURE OVERVIEW
+--------------------------------------------------------------------------------
+  UI Layer        →  Composable Screens + Components (Views)
+  ViewModel Layer →  StateFlow/MutableState, business logic bridge
+  Domain Layer    →  Use cases, entities (pure Kotlin, no Android deps)
+  Data Layer      →  Repositories, data sources — call camera/ml engine directly
+  Core Layer      →  Constants, tuning values, utilities
+  Profiles Layer  →  One folder per filter, self-contained
+  Camera Layer    →  CameraX/Camera2, ISP, ML, GPU filters (same process — no
+                      MethodChannel/platform bridge needed anymore)
+--------------------------------------------------------------------------------
+
+  NOTE — biggest structural change vs. the old Flutter version:
+  Since UI and camera engine now live in the same Kotlin process, the
+  Flutter↔Kotlin MethodChannel bridge (CameraPlugin.kt, camera_platform_
+  channel.dart) is GONE. The Repository layer calls CameraEngine.kt directly.
+  That removes an entire round-trip and its serialization overhead —
+  directly helps the "fast/responsive shutter" quality bar.
+
+================================================================================
+  ROOT
+================================================================================
+
+rrrcamera/
+├── settings.gradle.kts
+├── build.gradle.kts                                  ← project-level
+├── gradle.properties
+├── gradle/libs.versions.toml                          ← version catalog
+├── README.md
+│
+└── app/
+    ├── build.gradle.kts                               ← app-level, Compose enabled
+    ├── proguard-rules.pro
+    └── src/main/
+        ├── AndroidManifest.xml
+        │
+        ├── kotlin/com/rrrcamera/app/
+        │   │
+        │   ├── MainActivity.kt                        ← single ComponentActivity,
+        │   │                                             setContent { RRRCameraApp() }
+        │   ├── RRRCameraApp.kt                         ← Application class, init tuning
+        │   │
+        │   ├── camera/
+        │   │   ├── CameraEngine.kt                     ← Camera2/CameraX core
+        │   │   ├── IspTuning.kt                        ← AWB/sharpness/noise from XML
+        │   │   ├── VideoRecorder.kt                    ← 1080p/2K/4K + OIS/EIS
+        │   │   └── GpuFilterRenderer.kt                ← OpenGL ES, applies LUT/color
+        │   │
+        │   ├── ml/
+        │   │   ├── DepthEstimator.kt                   ← MiDaS TFLite depth map
+        │   │   ├── SegmentationEngine.kt                ← ML Kit / TFLite bokeh mask
+        │   │   └── SuperResEngine.kt                   ← ESRGAN-lite TFLite zoom
+        │   │
+        │   ├── core/
+        │   │   ├── constants/
+        │   │   │   ├── AppColors.kt                    ← UI color palette (Compose Color)
+        │   │   │   ├── AppStrings.kt                   ← all text strings
+        │   │   │   └── AppRoutes.kt                    ← Navigation Compose routes
+        │   │   │
+        │   │   ├── tuning/
+        │   │   │   ├── IspTuningConstants.kt           ← all values from Rudra XML
+        │   │   │   │     AWB mode=20, JPEG quality=97
+        │   │   │   │     CW RG=0.5925, CW BG=0.38687
+        │   │   │   │     D50 RG=0.56849, D50 BG=0.52432
+        │   │   │   │     D65 RG=0.48314, D65 BG=0.62205
+        │   │   │   │     Sharpness gain, luma A/B, saturation LDR
+        │   │   │   │     Noise model coefficients, video FPS flags
+        │   │   │   │     OIS enabled, JPEG quality 97
+        │   │   │   │     (all 2903 params condensed to usable constants)
+        │   │   │   │
+        │   │   │   └── FilterTuningConstants.kt        ← all values from AGC file
+        │   │   │         12 profiles × 170 param types
+        │   │   │         saturation, contrast, brightness, vignette
+        │   │   │         AWB offsets, hue shifts, LUT intensity
+        │   │   │         noise, sharpness per profile
+        │   │   │
+        │   │   └── utils/
+        │   │       ├── DeviceCapability.kt             ← detects sensor, RAM, CPU tier
+        │   │       ├── HexDecoder.kt                   ← decodes hex color values
+        │   │       └── ResolutionHelper.kt             ← maps phone caps to resolutions
+        │   │
+        │   ├── data/
+        │   │   ├── model/
+        │   │   │   ├── CameraConfig.kt                 ← lens, resolution, fps, mode
+        │   │   │   ├── CaptureMode.kt                  ← sealed class/enum: photo/video/
+        │   │   │   │                                     portrait/night/pro
+        │   │   │   └── MediaItem.kt                    ← photo or video file reference
+        │   │   │
+        │   │   └── repository/
+        │   │       ├── CameraRepository.kt             ← interface
+        │   │       ├── CameraRepositoryImpl.kt         ← calls CameraEngine.kt directly
+        │   │       ├── GalleryRepository.kt            ← interface
+        │   │       └── GalleryRepositoryImpl.kt        ← MediaStore save/load
+        │   │
+        │   ├── domain/
+        │   │   ├── entity/
+        │   │   │   └── MediaEntity.kt                  ← single entity covers photo+video
+        │   │   │
+        │   │   └── usecase/
+        │   │       ├── CapturePhotoUseCase.kt          ← photo capture + ISP apply
+        │   │       ├── RecordVideoUseCase.kt           ← start/stop video + settings
+        │   │       ├── ApplyFilterUseCase.kt           ← apply selected filter profile
+        │   │       └── SwitchLensUseCase.kt            ← main/front/wide/tele switch
+        │   │
+        │   ├── profiles/                               ← ONE FOLDER PER FILTER
+        │   │   ├── BaseFilter.kt                       ← interface all profiles implement
+        │   │   │     val name: String
+        │   │   │     val id: String
+        │   │   │     val isPremium: Boolean
+        │   │   │     val profile: FilterProfile
+        │   │   │     val lutAsset: String
+        │   │   │
+        │   │   ├── FilterRegistry.kt                   ← registers all 12 filters
+        │   │   │     FilterRegistry.all      : List<BaseFilter>
+        │   │   │     FilterRegistry.free     : first 3 filters
+        │   │   │     FilterRegistry.premium  : remaining 9
+        │   │   │
+        │   │   ├── main/                               ── FILTER 01: Main (Neutral)
+        │   │   │   ├── MainProfile.kt                  ← AGC p0: contrast=0.85, neutral sat
+        │   │   │   │     ISP tuning: full XML values active
+        │   │   │   └── MainPreview.kt                  ← @Composable filter-strip thumbnail
+        │   │   │
+        │   │   ├── zeiss/                              ── FILTER 02: ZEISS
+        │   │   │   ├── ZeissProfile.kt                 ← AGC p1: contrast=1.90, cool tones
+        │   │   │   │     high micro-contrast, slight cool WB
+        │   │   │   │     vignette=none, sharpness boosted
+        │   │   │   └── ZeissPreview.kt
+        │   │   │
+        │   │   ├── inkpainting/                        ── FILTER 03: Ink Painting
+        │   │   │   ├── InkPaintingProfile.kt           ← AGC p2: sat=1.0, contrast=1.90
+        │   │   │   │     brightness=-0.30, near B&W feel
+        │   │   │   │     strong edge contrast, muted colors
+        │   │   │   └── InkPaintingPreview.kt
+        │   │   │
+        │   │   ├── darkmacro/                          ── FILTER 04: Dark Macro
+        │   │   │   ├── DarkMacroProfile.kt             ← AGC p3: sat=1.13, vignette=0.3
+        │   │   │   │     brightness=+0.093, HDR=0.5
+        │   │   │   │     tuned for close-up / macro shots
+        │   │   │   └── DarkMacroPreview.kt
+        │   │   │
+        │   │   ├── leica/                              ── FILTER 05: Leica
+        │   │   │   ├── LeicaProfile.kt                 ← AGC p4: sat=1.19, contrast=1.45
+        │   │   │   │     warm tones, slight vignette feel
+        │   │   │   │     classic film emulation
+        │   │   │   └── LeicaPreview.kt
+        │   │   │
+        │   │   ├── animeblue/                          ── FILTER 06: Anime Blue
+        │   │   │   ├── AnimeBlueProfile.kt             ← AGC p5: sat=1.19, contrast=1.90
+        │   │   │   │     brightness=-0.39, strong cool shift
+        │   │   │   │     vivid blues, crushed shadows
+        │   │   │   └── AnimeBluePreview.kt
+        │   │   │
+        │   │   ├── hasselblad/                         ── FILTER 07: Hasselblad
+        │   │   │   ├── HasselbladProfile.kt            ← AGC p6: sat=1.13, contrast=1.90
+        │   │   │   │     rich midtones, neutral WB
+        │   │   │   │     medium format film look
+        │   │   │   └── HasselbladPreview.kt
+        │   │   │
+        │   │   ├── sunset/                             ── FILTER 08: Sunset
+        │   │   │   ├── SunsetProfile.kt                ← AGC p7: sat=1.0, contrast=2.50
+        │   │   │   │     brightness=+0.11, warm shift
+        │   │   │   │     extreme contrast, golden tones
+        │   │   │   └── SunsetPreview.kt
+        │   │   │
+        │   │   ├── pink/                               ── FILTER 09: Pink
+        │   │   │   ├── PinkProfile.kt                  ← AGC p8: sat=1.05, contrast=1.90
+        │   │   │   │     brightness=0, soft pink hue shift
+        │   │   │   │     pastel skin tones
+        │   │   │   └── PinkPreview.kt
+        │   │   │
+        │   │   ├── kodakgold/                          ── FILTER 10: Kodak Gold
+        │   │   │   ├── KodakGoldProfile.kt             ← AGC p9: sat=1.19, contrast=2.20
+        │   │   │   │     warm golden tones, punchy shadows
+        │   │   │   │     classic film grain feel
+        │   │   │   └── KodakGoldPreview.kt
+        │   │   │
+        │   │   ├── retrofilm/                          ── FILTER 11: Retro Film
+        │   │   │   ├── RetroFilmProfile.kt             ← AGC p10: contrast=1.95
+        │   │   │   │     vignette=0.13, desaturated look
+        │   │   │   │     faded highlights, lifted shadows
+        │   │   │   └── RetroFilmPreview.kt
+        │   │   │
+        │   │   └── jpnstyle/                           ── FILTER 12: JPN Style
+        │   │       ├── JpnStyleProfile.kt              ← AGC p11: sat=1.19, contrast=1.70
+        │   │       │     brightness=+0.10, soft muted tones
+        │   │       │     Japanese film aesthetic
+        │   │       └── JpnStylePreview.kt
+        │   │
+        │   ├── viewmodel/
+        │   │   ├── CameraViewModel.kt                  ← main camera state (StateFlow)
+        │   │   │     selectedMode, isRecording, isCapturing
+        │   │   │     currentLens, flashMode, gridEnabled
+        │   │   │     calls: CapturePhotoUseCase, RecordVideoUseCase
+        │   │   │
+        │   │   ├── FilterViewModel.kt                  ← filter selection state
+        │   │   │     selectedFilter, filterList, isPremiumUser
+        │   │   │     calls: ApplyFilterUseCase
+        │   │   │
+        │   │   ├── ZoomViewModel.kt                    ← zoom state
+        │   │   │     currentZoom, availableLenses
+        │   │   │     calls: SwitchLensUseCase
+        │   │   │
+        │   │   ├── VideoViewModel.kt                   ← video specific state
+        │   │   │     selectedResolution, selectedFps
+        │   │   │     isOisEnabled, isEisEnabled
+        │   │   │     recordingDuration, availableResolutions
+        │   │   │
+        │   │   └── SettingsViewModel.kt                ← settings state
+        │   │
+        │   ├── ui/
+        │   │   ├── theme/
+        │   │   │   ├── Theme.kt                        ← RRRCameraTheme, dark-first
+        │   │   │   ├── Color.kt
+        │   │   │   └── Type.kt
+        │   │   │
+        │   │   ├── navigation/
+        │   │   │   └── RRRNavHost.kt                   ← NavHost: camera/gallery/settings
+        │   │   │
+        │   │   ├── screen/
+        │   │   │   ├── CameraScreen.kt                 ← main camera screen (Composable)
+        │   │   │   ├── GalleryScreen.kt                ← gallery view
+        │   │   │   └── SettingsScreen.kt
+        │   │   │
+        │   │   └── component/
+        │   │       │
+        │   │       ├── shared/                         ← used across all modes
+        │   │       │   ├── Viewfinder.kt                ← AndroidView(PreviewView) wrapper
+        │   │       │   ├── FilterStrip.kt               ← horizontal filter carousel (LazyRow)
+        │   │       │   ├── ModeBar.kt                   ← Photo/Video/Portrait/Night/Pro
+        │   │       │   ├── FlashButton.kt
+        │   │       │   ├── FlipCameraButton.kt
+        │   │       │   └── ExposureSlider.kt
+        │   │       │
+        │   │       ├── photo/
+        │   │       │   ├── PhotoShutter.kt
+        │   │       │   ├── PhotoControlsBar.kt
+        │   │       │   ├── PhotoTimer.kt
+        │   │       │   └── PhotoModeIndicator.kt
+        │   │       │
+        │   │       ├── video/
+        │   │       │   ├── VideoShutter.kt
+        │   │       │   ├── VideoControlsBar.kt
+        │   │       │   ├── VideoTimerDisplay.kt
+        │   │       │   └── VideoResolutionPicker.kt    ← 1080p/2K/4K + 30/60fps
+        │   │       │
+        │   │       ├── portrait/
+        │   │       │   ├── PortraitShutter.kt
+        │   │       │   ├── PortraitBokehSlider.kt      ← f/1.4 to f/16 style control
+        │   │       │   └── PortraitDepthOverlay.kt     ← depth map debug overlay
+        │   │       │
+        │   │       ├── zoom/
+        │   │       │   ├── ZoomControl.kt              ← pinch + tap buttons (1x/2x/5x)
+        │   │       │   └── ZoomLevelIndicator.kt
+        │   │       │
+        │   │       ├── night/
+        │   │       │   ├── NightShutter.kt
+        │   │       │   └── NightExposureBar.kt         ← exposure time selector
+        │   │       │
+        │   │       ├── pro/
+        │   │       │   ├── ProIsoSlider.kt             ← ISO 50–6400
+        │   │       │   ├── ProShutterSpeedDial.kt      ← 1/4000 to 30s
+        │   │       │   └── ProWbSelector.kt            ← 2000K–8000K + auto
+        │   │       │
+        │   │       └── settings/
+        │   │           ├── photo/
+        │   │           │   ├── HdrSetting.kt
+        │   │           │   ├── RawSetting.kt
+        │   │           │   ├── TimerSetting.kt
+        │   │           │   └── GridSetting.kt
+        │   │           │
+        │   │           ├── video/
+        │   │           │   ├── StabilizationSetting.kt ← OIS on/off, EIS on/off
+        │   │           │   ├── ResolutionSetting.kt    ← default video resolution
+        │   │           │   └── FpsSetting.kt           ← default fps
+        │   │           │
+        │   │           └── isp/
+        │   │               └── JpegQualitySetting.kt   ← 90/95/97/100 (default 97 from XML)
+        │   │
+        │   └── monetization/
+        │       ├── AdManager.kt                        ← AdMob banner/interstitial
+        │       └── BillingManager.kt                   ← Play Billing premium unlock
+        │
+        └── assets/
+            ├── models/
+            │   ├── midas_v2_small.tflite               ← depth estimation model
+            │   ├── esrgan_lite.tflite                  ← super resolution model
+            │   └── selfie_segmenter.tflite              ← portrait segmentation
+            └── luts/
+                ├── zeiss.cube                           ← ZEISS color LUT
+                ├── leica.cube                           ← Leica color LUT
+                ├── kodak_gold.cube                      ← Kodak Gold LUT
+                ├── retro_film.cube                      ← Retro Film LUT
+                ├── hasselblad.cube                      ← Hasselblad LUT
+                ├── ink_painting.cube                    ← Ink Painting LUT
+                ├── dark_macro.cube                      ← Dark Macro LUT
+                ├── anime_blue.cube                      ← Anime Blue LUT
+                ├── sunset.cube                          ← Sunset LUT
+                ├── pink.cube                            ← Pink LUT
+                └── jpn_style.cube                       ← JPN Style LUT
+
+================================================================================
+  FILE COUNT SUMMARY
+================================================================================
+
+  Section                              Folders    Files
+  ─────────────────────────────────────────────────────
+  Root/app-level config                  —          5
+  camera/ + ml/                           2          7
+  core/                                   3          6
+  data/                                   2          7
+  domain/                                 2          5
+  profiles/                              13         26
+  viewmodel/                              1          5
+  ui/ (theme+nav+screen+component)       10         33
+  monetization/                           1          2
+  ─────────────────────────────────────────────────────
+  Kotlin subtotal                        34         91
+  ─────────────────────────────────────────────────────
+  Assets (models + LUTs)                  2         14
+  Config files                            —          5
+  ─────────────────────────────────────────────────────
+  GRAND TOTAL                            36        110
+
+  New files to create : ~91 Kotlin files
+  Removed vs. old plan: pubspec.yaml, CameraPlugin.kt, camera_platform_
+                        channel.dart, and all *_renderer.dart per-filter
+                        files (GpuFilterRenderer.kt is now the single
+                        shared renderer, driven by each Profile.kt + LUT)
+
+================================================================================
+  MVVM DATA FLOW
+================================================================================
+
+  User taps Shutter
+       ↓
+  PhotoShutter.kt  (Composable / View)
+       ↓
+  CameraViewModel.kt  (ViewModel)  ←→  FilterViewModel.kt
+       ↓
+  CapturePhotoUseCase.kt  (Domain)
+       ↓
+  CameraRepositoryImpl.kt  (Data)
+       ↓
+  CameraEngine.kt + IspTuning.kt  (Camera2/CameraX + XML tuning)
+       ↓
+  GpuFilterRenderer.kt  (apply selected filter LUT)
+       ↓
+  JPEG saved to gallery via MediaStore  (GalleryRepositoryImpl.kt)
+
+  No cross-language bridge in this flow — everything above is a direct
+  Kotlin function call within the same process.
+
+================================================================================
+  DEPENDENCIES (gradle/libs.versions.toml)
+================================================================================
+
+  androidx.compose.bom                ← Compose BOM, pins all Compose libs
+  androidx.compose.material3          ← Material 3 components
+  androidx.activity.compose           ← ComponentActivity + setContent
+  androidx.lifecycle.viewmodel.compose ← viewModel() in Composables
+  androidx.navigation.compose         ← NavHost / screen routing
+  androidx.camera.core / camera2 /
+    camera.lifecycle / camera.view    ← CameraX (wraps Camera2 for lifecycle)
+  kotlinx.coroutines.android          ← coroutines + Flow for ViewModel state
+  org.tensorflow:tensorflow-lite      ← MiDaS depth + ESRGAN + segmentation
+  org.tensorflow:tensorflow-lite-gpu  ← GPU delegate for TFLite (perf)
+  io.coil-kt:coil-compose             ← gallery thumbnail loading
+  androidx.datastore.preferences      ← replaces shared_preferences
+  com.android.billingclient:billing-ktx ← replaces in_app_purchase
+  com.google.android.gms:play-services-ads ← AdMob for free tier ads
+  androidx.core:core-splashscreen     ← splash screen API
+
+================================================================================
+  BUILD PHASES / STEP PLAN  (7 phases, 24 steps — same cadence as before)
+================================================================================
+
+  Phase 1 — Foundation (Steps 01-03)
+    New Android Studio project, Empty Activity (Compose)
+    Version catalog + Gradle deps (Compose BOM, CameraX, Coroutines, Nav)
+    AndroidManifest.xml permissions (camera, record audio, storage)
+    Package skeleton: core/, data/, domain/, viewmodel/, ui/, camera/
+    MainActivity.kt → RRRCameraTheme → black screen, dark theme, portrait lock
+
+  Phase 2 — Camera Engine (Steps 04-06)
+    CameraEngine.kt — CameraX/Camera2 core, session + capture request setup
+    IspTuning.kt — hardcode Rudra XML values into CaptureRequest
+      AWB, sharpness, JPEG quality 97 active
+    CameraRepositoryImpl.kt calling CameraEngine.kt directly (no bridge)
+    CameraViewModel.kt wiring + Viewfinder.kt (AndroidView + PreviewView)
+    Basic viewfinder rendering on CameraScreen.kt
+
+  Phase 3 — Capture Core (Steps 07-09)
+    CapturePhotoUseCase.kt — capture + ISP apply
+    GalleryRepositoryImpl.kt — JPEG save via MediaStore
+    PhotoShutter.kt + ModeBar.kt (Photo/Video/Portrait/Night/Pro)
+    IspTuningConstants.kt — Kotlin-side constants from XML
+
+  Phase 4 — Filter Engine (Steps 10-19)
+    BaseFilter.kt + FilterRegistry.kt
+    All 12 profile folders under profiles/ (Profile.kt + Preview.kt each)
+    GpuFilterRenderer.kt — OpenGL ES, single renderer driven by LUT + params
+    FilterTuningConstants.kt — 12 profiles × 170 param types
+    FilterStrip.kt carousel (LazyRow) wired to FilterViewModel.kt
+
+  Phase 5 — ML Integration (Steps 20-22)
+    SegmentationEngine.kt — portrait segmentation (TFLite)
+    DepthEstimator.kt — MiDaS depth map for bokeh
+    SuperResEngine.kt — ESRGAN super-res zoom
+    PortraitBokehSlider.kt + PortraitDepthOverlay.kt UI
+
+  Phase 6 — Video Pipeline (Step 23)
+    VideoRecorder.kt — 1080p/2K/4K + OIS/EIS via CameraX VideoCapture
+    VideoResolutionPicker.kt
+    Real-time filter applied to video frames via GpuFilterRenderer.kt
+
+  Phase 7 — Settings, Gallery, Monetization (Step 24)
+    SettingsScreen.kt + SettingsViewModel.kt (DataStore-backed)
+    GalleryScreen.kt (Coil-loaded thumbnails)
+    AdManager.kt — AdMob integration
+    BillingManager.kt — Play Billing premium unlock
+    Freemium gating in FilterRegistry.kt
+
+================================================================================
+  QUALITY BAR (carried over, still applies)
+================================================================================
+
+  - Error-free: analyze errors only (Kotlin compiler / lint errors, not
+    every warning)
+  - Fast, responsive shutter — direct in-process calls (see MVVM DATA FLOW
+    above) remove the old MethodChannel round-trip entirely
+  - Adaptive per device — DeviceCapability.kt gates resolution/ML features
+    by sensor, RAM, CPU tier
+  - Color science must stay natural — avoid the over-processed "paint/ink"
+    look; validate each profile's contrast/saturation against real preview
+    frames, not just the AGC numbers
+
+================================================================================
+  END OF FILE
+================================================================================

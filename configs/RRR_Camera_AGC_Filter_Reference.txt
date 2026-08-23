@@ -1,0 +1,1260 @@
+================================================================================
+  RRR CAMERA — AGC FILTER PROFILES COMPLETE REFERENCE
+  Source: LM_CCD_NFS.agc (Nothing Phone tuning)
+  Purpose: RRR Camera App — 12 baked-in filter profiles
+  Total AGC Parameters: 6258
+  Total Profiles: 12
+  Unique Param Types per Profile: 170
+================================================================================
+
+PROFILE OVERVIEW
+------------------------------------------------------------
+  p 0: Main
+        Saturation=—  Contrast=0.85  Brightness=—  Vignette=—  HDR=—  [624 params]
+  p 1: 🏞️ ZEISS
+        Saturation=—  Contrast=1.90  Brightness=—  Vignette=—  HDR=—  [332 params]
+  p 2: 🖌️ Ink Painting
+        Saturation=1.0  Contrast=1.90  Brightness=-0.3  Vignette=—  HDR=—  [475 params]
+  p 3: 🌹 Dark Macro
+        Saturation=1.13  Contrast=—  Brightness=0.093  Vignette=0.3  HDR=0.5  [489 params]
+  p 4: 🍄 Leica
+        Saturation=1.19  Contrast=1.45  Brightness=—  Vignette=—  HDR=—  [376 params]
+  p 5: 🎢 Anime Blue
+        Saturation=1.19  Contrast=1.90  Brightness=-0.39  Vignette=—  HDR=—  [501 params]
+  p 6: 🌉 Hasselblad 
+        Saturation=1.13  Contrast=1.90  Brightness=—  Vignette=—  HDR=—  [471 params]
+  p 7: 🌇 Sunset
+        Saturation=1.0  Contrast=2.50  Brightness=0.11  Vignette=—  HDR=—  [362 params]
+  p 8: 💒 Pink
+        Saturation=1.05  Contrast=1.90  Brightness=0  Vignette=—  HDR=—  [500 params]
+  p 9: 🏜️ Kodak Gold
+        Saturation=1.19  Contrast=2.20  Brightness=  Vignette=—  HDR=—  [470 params]
+  p10: 🎞️ Retro Film
+        Saturation=—  Contrast=1.95  Brightness=—  Vignette=0.13  HDR=—  [344 params]
+  p11: 🌁 JPN Style
+        Saturation=1.19  Contrast=1.70  Brightness=0.1  Vignette=—  HDR=—  [501 params]
+
+================================================================================
+  FULL PER-PROFILE PARAMETER LISTING
+================================================================================
+
+================================================================================
+  PROFILE p0: Main
+================================================================================
+  Total params in this profile: 98
+
+  [ Color / Saturation ]
+    chroma_a                                      = 1.9375
+    chroma_b                                      = 1.9375
+    chroma_smoothing                              = 1.50
+    color_processing                              = 0
+    b_hue                                         = 0.0
+    blue_coeff                                    = 1.0
+    c_hue                                         = 0.0
+    cyan_coeff                                    = 1.0
+    g_hue                                         = 0.0
+    green_coeff                                   = 1.0
+    r_hue                                         = 0.0
+    red_coeff                                     = 1.0
+    satcct_b                                      = 1.0
+    satcct_c                                      = 1.0
+    satcct_g                                      = 1.0
+    satcct                                        = 1.0
+    satcct_r                                      = 1.0
+    satcct_y                                      = 1.0
+    y_hue                                         = 0.0
+    yellow_coeff                                  = 1.0
+
+  [ Contrast / Tone ]
+    contrast_1                                    = 0.065
+    contrast_2                                    = 0.45 (Default)
+    contrast_black                                = 0.85
+    darken_light                                  = 
+
+  [ Brightness / Exposure ]
+    dehazed_expo                                  = 1.3125
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 1
+    polysharp_radius_med                          = 0.78125
+    polysharp_radius_small                        = 2.75
+    sabre_sharp                                   = 1.20
+    sabre_sharp_tuning_l9                         = 0.60
+    sharp_gain                                    = 
+    sharp_gain_macro                              = 
+    sharp_gain_micro                              = 
+    sharp_macro                                   = 0.60
+    sharp_mini                                    = 4.00
+    sharpness_a                                   = 0.625
+    sharpness_b                                   = 0
+
+  [ Noise / Denoise ]
+    better_color_wiener_sabre                     = 0.500
+    denoise                                       = 
+    denoise_smoothing                             = 1.0 (Default by Google)
+    luma_denoise_new_a                            = 
+    luma_denoise_new_b                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 1.50
+    lutnoisefix                                   = 4
+    noise_reduction_adjust                        = 
+    noisemodelunblock                             = 1
+    smoothing_sabre                               = -1
+    spatial_a                                     = 
+    spatial_b                                     = 
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ Sabre / Merge Pipeline ]
+    luma_dh_sabre_l1                              = 12.0
+    luma_dl_sabre_l1                              = 0.35
+    luma_dl_sabre_l2                              = 0.331
+    luma_dl_sabre_l3                              = 0.35
+    luma_dl_sabre_l4                              = 0.331
+    luma_dl_sabre_l5                              = 0.30
+    luma_dm_sabre_l1                              = 0.331
+    luma_dm_sabre_l2                              = 0.30
+    luma_dm_sabre_l3                              = 0.30
+    luma_dm_sabre_l4                              = 0.30
+    luma_dm_sabre_l5                              = 0.05
+    merge23_luma_dl_sabre_l1                      = 0.35
+    merge23_luma_dl_sabre_l2                      = 0.331
+    merge23_luma_dl_sabre_l3                      = 0.35
+    merge23_luma_dl_sabre_l4                      = 0.331
+    merge23_luma_dl_sabre_l5                      = 0.30
+    merge23_luma_dm_sabre_l1                      = 0.331
+    merge23_luma_dm_sabre_l2                      = 0.30
+    merge23_luma_dm_sabre_l3                      = 0.30
+    merge23_luma_dm_sabre_l4                      = 0.30
+    merge23_luma_dm_sabre_l5                      = 0.05
+
+  [ HDR / Bracketing ]
+    hdr_range_minus                               = -1.25
+    hdr_range_plus                                = 9.0
+    max_exp_ms                                    = 32000
+    max_frame_count                               = 
+    shasta_max_exp_ms                             = 100
+    shastafactor                                  = 15
+    shastaforce                                   = 1
+
+  [ AWB / White Balance ]
+    enable_color                                  = 0
+    cct_wb_intensity                              = 1.0
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+
+  [ ISO / Exposure Tuning ]
+    luma_a                                        = 0
+    luma_b                                        = 0
+
+  [ LUT / Profile ]
+    lut_id                                        = -1
+    lut_intensity                                 = 1.0
+    lut                                           = null
+    profile_title                                 = Main
+    resamplmethod                                 = 1
+    setuxmode                                     = 1
+
+  [ Frame / Upscale ]
+    frame_count_zsl                               = 0
+    upscale                                       = 0
+
+  [ JPEG Quality ]
+    compress_merged_dng                           = 0
+
+  [ Custom / Misc ]
+    custom_1                                      = 
+    custom_2                                      = 
+
+
+================================================================================
+  PROFILE p1: 🏞️ ZEISS
+================================================================================
+  Total params in this profile: 56
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    b_hue                                         = 0
+    color_transform                               = 1
+    green_coeff                                   = 1.0
+    r_hue                                         = -3
+    red_coeff                                     = 1.0
+    satcct_g                                      = 0.97
+    satcct                                        = 1.05
+    satcct_r                                      = 1.03
+    y_hue                                         = -4
+
+  [ Contrast / Tone ]
+    clarity                                       = 31.00
+    contrast_1                                    = 0.082
+    contrast_2                                    = 0.46
+    contrast_black                                = 1.90
+    gamma                                         = 5
+    gpu.gamma                                     = 1.0
+    gamma_custom                                  = 0.00,0.00,0.25,0.20,0.50,0.51,0.75,0.79,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.17,0.50,0.50,0.75,0.81,1.00,1.00
+    tone                                          = 2
+
+  [ Brightness / Exposure ]
+    exposition                                    = 7
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 0.125
+    smoothing_sabre                               = 
+    spatial_a                                     = 
+    spatial_b                                     = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_by_2_before_merge                  = 0
+    downsample_factor                             = 1
+    hdr_range_minus                               = -1.625
+    hdr_range_plus                                = 13.0
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    enable_cct                                    = 1
+    enable_color                                  = 1
+
+  [ ISO / Exposure Tuning ]
+    iso_expo_tuning                               = 
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    lut_intensity                                 = 1.2
+    lut                                           = 0
+    profile_title                                 = 🏞️ ZEISS
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p2: 🖌️ Ink Painting
+================================================================================
+  Total params in this profile: 80
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    gpu.saturation                                = 1.0
+    gpu.vibrance                                  = 1.2
+    b_hue                                         = 0
+    blue_coeff                                    = 0.91
+    color_transform                               = -1
+    g_hue                                         = 0
+    global_hue                                    = 0
+    green_coeff                                   = 0.86
+    r_hue                                         = 0
+    red_coeff                                     = 0.86
+    satcct_b                                      = 1.0
+    satcct_c                                      = 1.3
+    satcct_g                                      = 1.3
+    satcct                                        = 0.5
+    satcct_r                                      = 1.9
+    satcct_y                                      = 1.3
+    y_hue                                         = 0
+    saturation                                    = 0
+
+  [ Contrast / Tone ]
+    black_point                                   = 
+    clarity                                       = 31.00
+    contrast_1                                    = 0.13
+    contrast_2                                    = 0.52
+    contrast_black_2                              = 1.30
+    contrast_black                                = 1.90
+    gamma                                         = 18
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    high_lighting                                 = 1.125
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.00,0.25,0.16,0.50,0.55,0.75,0.87,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.13,0.50,0.42,0.75,0.75,1.00,1.00
+    tone                                          = 28
+    white_point                                   = 
+
+  [ Brightness / Exposure ]
+    br                                            = -0.3
+    brightness_intensity                          = 1.0625
+    dehazed_expo                                  = 1.625
+    gpu.brightness                                = 0
+    gpu.highlights                                = 1.0
+    gpu.luminance_threshold                       = 0
+    lighting                                      = 0.625
+
+  [ Sharpness ]
+    gpu.unsharp_intensity                         = 0
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_smoothing                                = 1.625
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    smoothing_sabre                               = 
+    suppress_hot_pixels                           = 1
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_range_minus                               = -1.0 (RANGE- Default)
+    hdr_range_plus                                = 4.0
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 0.44
+    bg                                            = 0.86
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = 0.02
+    gg                                            = 1.16
+    gr                                            = -0.18
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+    rb                                            = -0.24
+    rg                                            = 0.84
+    rr                                            = 0.4
+
+  [ ISO / Exposure Tuning ]
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    lut                                           = 0
+    profile_title                                 = 🖌️ Ink Painting
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p3: 🌹 Dark Macro
+================================================================================
+  Total params in this profile: 82
+
+  [ Color / Saturation ]
+    b_hue                                         = -6
+    blue_coeff                                    = 1.0
+    c_hue                                         = 2
+    color_transform                               = 3
+    g_hue                                         = 13
+    global_hue                                    = 5
+    green_coeff                                   = 1.0
+    r_hue                                         = 0
+    red_coeff                                     = 0.95
+    satcct_b                                      = 1.19
+    satcct_c                                      = 1.0
+    satcct_g                                      = 0.82
+    satcct                                        = 1.14
+    satcct_r                                      = 0.91
+    satcct_y                                      = 1.0
+    y_hue                                         = -9
+    saturations                                   = 1.0 (Default)
+    tun_col_sat_par_1                             = 1.13
+    tun_col_sat_par_2                             = 1.95
+
+  [ Contrast / Tone ]
+    clarity                                       = 31.00
+    contrast_1                                    = 0.14
+    contrast_2                                    = 0.55
+    darken_light                                  = 
+    gamma                                         = 16
+    gpu.gamma                                     = 1.41
+    high_lighting                                 = 2.500
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.00,0.25,0.23,0.50,0.50,0.75,0.79,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.25,0.50,0.61,0.75,0.84,1.00,1.00
+    tone                                          = 26
+
+  [ Brightness / Exposure ]
+    br                                            = 0.093
+    brightness_intensity                          = 1.0625
+    dehazed_expo                                  = 1.25
+    lighting                                      = 0.875
+
+  [ Vignette ]
+    gpu.vignette_end                              = 1.19
+    gpu.vignette_start                            = 0.3
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharp_gain_macro                              = 
+    sharp_gain_micro                              = 31.0
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 1.625
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 0.125
+    sabre_denoise_control                         = -0.500
+    smoothing_sabre                               = -1.0
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_effect                                    = 0.5
+    hdr_range_minus                               = -7.5
+    hdr_range_plus                                = -5.5
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 1.828
+    bg                                            = -0.914
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = 0.085
+    gg                                            = 1.062
+    gr                                            = -0.148
+    cct_wb_offset                                 = 1
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+    rb                                            = 0.257
+    rg                                            = -0.937
+    rr                                            = 1.679
+
+  [ ISO / Exposure Tuning ]
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🌹 Dark Macro
+    sect                                          = 1
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p4: 🍄 Leica
+================================================================================
+  Total params in this profile: 65
+
+  [ Color / Saturation ]
+    gpu.saturation                                = 1.0
+    gpu.vibrance                                  = 1.2
+    b_hue                                         = 5
+    blue_coeff                                    = 1.0
+    color_transform                               = 3
+    g_hue                                         = 13
+    global_hue                                    = 0
+    r_hue                                         = 0
+    red_coeff                                     = 0.95
+    satcct_b                                      = 1.05
+    satcct                                        = 1.0
+    satcct_r                                      = 0.9
+    satcct_y                                      = 0.95
+    y_hue                                         = -4
+    saturations                                   = 1.0 (Default)
+    tun_col_sat_par_1                             = 1.19
+    tun_col_sat_par_2                             = 1.49
+
+  [ Contrast / Tone ]
+    clarity                                       = 1.375
+    contrast_1                                    = 0.1
+    contrast_2                                    = 0.49
+    contrast_black_2                              = 1.15
+    contrast_black                                = 1.45
+    gamma                                         = 10
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.00,0.25,0.12,0.50,0.42,0.75,0.77,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.21,0.50,0.51,0.75,0.82,1.00,1.00
+    tone                                          = 22
+
+  [ Brightness / Exposure ]
+    dehazed_expo                                  = 1.25
+    exposition                                    = 
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    sabre_denoise_control                         = -0.250
+    smoothing_sabre                               = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_range_minus                               = -2.5
+    hdr_range_plus                                = 7.0
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    cg2                                           = 1.015
+    cg3                                           = 0.699
+    enable_cct                                    = 1
+    enable_color                                  = 1
+
+  [ ISO / Exposure Tuning ]
+    iso_expo_tuning                               = 
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🍄 Leica
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p5: 🎢 Anime Blue
+================================================================================
+  Total params in this profile: 84
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    gpu.saturation                                = 1.0
+    b_hue                                         = 3
+    blue_coeff                                    = 1.0
+    color_transform                               = -1
+    g_hue                                         = 0
+    global_hue                                    = -13
+    green_coeff                                   = 1.0
+    r_hue                                         = 0
+    red_coeff                                     = 0.97
+    satcct_b                                      = 1.0
+    satcct_c                                      = 1.1
+    satcct_g                                      = 1.0
+    satcct                                        = 1.25
+    satcct_r                                      = 1.0
+    satcct_y                                      = 1.0
+    y_hue                                         = -1
+    tun_col_sat_par_1                             = 1.19
+    tun_col_sat_par_2                             = 1.91
+
+  [ Contrast / Tone ]
+    clarity                                       = 0.500
+    contrast_1                                    = 0.065
+    contrast_2                                    = 0.43
+    contrast_black                                = 1.90
+    gamma                                         = 10
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    gamma_custom                                  = 0.00,0.00,0.25,0.13,0.50,0.44,0.75,0.79,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.21,0.50,0.51,0.75,0.82,1.00,1.00
+    tone                                          = 22
+    white_level                                   = 0.05
+
+  [ Brightness / Exposure ]
+    br                                            = -0.39
+    dehazed_expo                                  = 1.125
+    exposition                                    = 
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 0.125
+    smoothing_sabre                               = 
+    spatial_b                                     = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_effect_intensity                          = 0.625
+    hdr_range_minus                               = -4.0
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 1.15
+    bg                                            = 0.34
+    cg2                                           = 0.816 (Default CG2)
+    cg3                                           = 0.816 (Default CG2)
+    cg4                                           = 0.59375 (Default CG5)
+    cg9                                           = -0.40
+    enable_awb                                    = 0
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = -0.18
+    gg                                            = 1.1
+    gr                                            = 0.08
+    awb_bg_coeff                                  = 1.0
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 1
+    wb_correction                                 = 0
+    rb                                            = 0.157
+    rg                                            = -0.937
+    rr                                            = 1.770
+
+  [ ISO / Exposure Tuning ]
+    iso_expo_tuning                               = 
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    lut                                           = 0
+    profile_title                                 = 🎢 Anime Blue
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p6: 🌉 Hasselblad 
+================================================================================
+  Total params in this profile: 79
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    gpu.saturation                                = 1.0
+    b_hue                                         = 0
+    blue_coeff                                    = 1.03
+    c_hue                                         = 2
+    color_transform                               = 3
+    g_hue                                         = 0
+    global_hue                                    = 3
+    green_coeff                                   = 1.0
+    r_hue                                         = 0
+    red_coeff                                     = 1.03
+    satcct_b                                      = 1.0
+    satcct_g                                      = 1.0
+    satcct                                        = 0.91
+    satcct_r                                      = 1.0
+    satcct_y                                      = 1.0
+    y_hue                                         = -13
+    saturations                                   = 1.0 (Default)
+    tun_col_sat_par_1                             = 1.13
+    tun_col_sat_par_2                             = 1.62
+
+  [ Contrast / Tone ]
+    clarity                                       = 31.00
+    contrast_1                                    = 0.091
+    contrast_2                                    = 0.49
+    contrast_black                                = 1.90
+    gamma                                         = 5
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.00,0.25,0.21,0.50,0.53,0.75,0.77,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.16,0.50,0.41,0.75,0.74,1.00,1.00
+    tone                                          = 28
+
+  [ Brightness / Exposure ]
+    exposition                                    = 
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    sabre_denoise_control                         = -0.625
+    smoothing_sabre                               = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_effect_intensity                          = 0.750
+    hdr_range_minus                               = -1.5
+    max_bracketed_tet_ratio                       = 
+    max_relative_tet_factor                       = 
+    shastafactor                                  = 
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    cg2                                           = 0.816 (Default CG2)
+    cg3                                           = 1.015
+    cg4                                           = 0.59375 (Default CG5)
+    cg9                                           = -0.15
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    cct_wb_offset                                 = 1
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+
+  [ ISO / Exposure Tuning ]
+    iso_expo_tuning                               = 
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    lut_id                                        = -1
+    lut                                           = null
+    profile_title                                 = 🌉 Hasselblad 
+    sect                                          = 2
+    volume_processing                             = 29.0
+
+  [ JPEG Quality ]
+    hardjpgquality                                = 
+
+
+================================================================================
+  PROFILE p7: 🌇 Sunset
+================================================================================
+  Total params in this profile: 61
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    gpu.saturation                                = 1.0
+    b_hue                                         = 28
+    blue_coeff                                    = 0.95
+    color_transform                               = -1
+    red_coeff                                     = 1.12
+    satcct_b                                      = 0.91
+    satcct_g                                      = 1.35
+    satcct                                        = 1.13
+    satcct_r                                      = 1.03
+
+  [ Contrast / Tone ]
+    contrast_1                                    = 0.091
+    contrast_2                                    = 0.53
+    contrast_black_2                              = 1.15
+    contrast_black                                = 2.50
+    gamma                                         = 16
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.00,0.25,0.21,0.50,0.52,0.75,0.79,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.16,0.50,0.43,0.75,0.76,1.00,1.00
+    tone                                          = 28
+
+  [ Brightness / Exposure ]
+    br                                            = 0.11
+    dehazed_expo                                  = 1.625
+    dehazed_regulator_2                           = 0.750
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharp_gain_macro                              = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 0.125
+    smoothing_sabre                               = 
+    suppress_hot_pixels                           = 1
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_range_minus                               = -0.625
+    hdr_range_plus                                = 8.5 (RANGE+ Default)
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 1.73
+    bg                                            = -0.87
+    cg2                                           = 0.816 (Default CG2)
+    cg3                                           = 0.816 (Default CG2)
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = 0.12
+    gg                                            = 1.23
+    gr                                            = -0.09
+    cct_wb_offset                                 = 1.31
+    wb_color_space                                = 1
+    wb_correction                                 = 1
+    rb                                            = 0.08
+    rg                                            = -0.81
+    rr                                            = 2.1
+
+  [ ISO / Exposure Tuning ]
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🌇 Sunset
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p8: 💒 Pink
+================================================================================
+  Total params in this profile: 84
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    b_hue                                         = 3
+    blue_coeff                                    = 1.0
+    color_transform                               = -1
+    g_hue                                         = 19
+    global_hue                                    = -3
+    green_coeff                                   = 0.98
+    r_hue                                         = 3
+    red_coeff                                     = 1.05
+    satcct_b                                      = 0.9
+    satcct_c                                      = 1.0
+    satcct_g                                      = 1.14
+    satcct                                        = 1.0
+    y_hue                                         = -9
+    saturations                                   = 1.0 (Default)
+    tun_col_sat_par_1                             = 1.05
+    tun_col_sat_par_2                             = 1.62
+
+  [ Contrast / Tone ]
+    clarity                                       = 0.625
+    contrast_1                                    = 0.072
+    contrast_2                                    = 0.43
+    contrast_black                                = 1.90
+    darken_light                                  = 
+    gamma                                         = 15
+    gpu.gamma                                     = 1.0
+    highlight                                     = 2048
+    gamma_custom                                  = 0.00,0.00,0.25,0.22,0.50,0.54,0.75,0.80,1.00,0.94
+    tone_custom                                   = 0.00,0.00,0.25,0.24,0.50,0.58,0.75,0.84,1.00,1.00
+    tone                                          = 26
+
+  [ Brightness / Exposure ]
+    br                                            = 0
+    brightness                                    = 
+    dehazed_expo                                  = 0.625
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    smoothing_sabre                               = 
+    spatial_b                                     = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_effect_intensity                          = 0.750
+    hdr_range_minus                               = -4.5
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 1.9
+    bg                                            = -0.9
+    cf1                                           = 1.19
+    cf2                                           = 1.05
+    cf3                                           = -0.28
+    cf4                                           = 0.50 (default CF-4 and CF-5 )
+    cg2                                           = 1.00
+    cg3                                           = 0.59375 (Default CG5)
+    cg4                                           = -0.29329
+    cg5                                           = 0.183 (Default CG4)
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = 0.15
+    gg                                            = 1.0
+    gpu.wb_tint                                   = 41
+    gr                                            = -0.15
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+    rb                                            = 0.15
+    rg                                            = -0.95
+    rr                                            = 1.95
+
+  [ ISO / Exposure Tuning ]
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 💒 Pink
+    volume_processing                             = 29.0
+
+  [ JPEG Quality ]
+    hardjpgquality                                = 
+
+
+================================================================================
+  PROFILE p9: 🏜️ Kodak Gold
+================================================================================
+  Total params in this profile: 79
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    b_hue                                         = 6
+    blue_coeff                                    = 0.91
+    c_hue                                         = 1
+    color_transform                               = 8
+    g_hue                                         = 3
+    global_hue                                    = 5
+    green_coeff                                   = 0.95
+    r_hue                                         = -9
+    red_coeff                                     = 1.0
+    satcct_b                                      = 0.72
+    satcct_g                                      = 0.62
+    satcct                                        = 0.82
+    satcct_r                                      = 0.82
+    satcct_y                                      = 1.09
+    y_hue                                         = -19
+    tun_col_sat_par_1                             = 1.19
+
+  [ Contrast / Tone ]
+    contrast_2                                    = 0.49
+    contrast_black                                = 2.20
+    gamma                                         = 5
+    gpu.gamma                                     = 1.0
+    highlight                                     = 1024
+    gamma_custom                                  = 0.00,0.11,0.25,0.20,0.50,0.53,0.75,0.78,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.24,0.50,0.59,0.75,0.84,1.00,1.00
+    tone                                          = 26
+
+  [ Brightness / Exposure ]
+    brightness                                    = 
+    dehazed_expo                                  = 1.125
+    exposition                                    = 9
+    gpu.highlights                                = 0.95
+    lighting                                      = 0.750
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharp_gain_macro                              = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 31.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 0.50
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 0.125
+    smoothing_sabre                               = 
+    spatial_a                                     = 
+    spatial_b                                     = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_range_minus                               = -2.5
+    hdr_range_plus                                = 8.0
+    max_bracketed_tet_ratio                       = 
+    max_relative_tet_factor                       = 
+    shastafactor                                  = 
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    cf1                                           = 1.15 (default CF-1 Green)
+    cg10                                          = 0.15
+    cg2                                           = -0.29329
+    cg3                                           = 0.816 (Default CG2)
+    cg4                                           = -1.00
+    cg9                                           = -0.30
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gr                                            = -0.147
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+    rb                                            = 0.237
+
+  [ ISO / Exposure Tuning ]
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🏜️ Kodak Gold
+    volume_processing                             = 29.0
+
+  [ JPEG Quality ]
+    hardjpgquality                                = 
+
+
+================================================================================
+  PROFILE p10: 🎞️ Retro Film
+================================================================================
+  Total params in this profile: 58
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    b_hue                                         = 3
+    blue_coeff                                    = 0.93
+    color_transform                               = 8
+    g_hue                                         = -26
+    global_hue                                    = 8
+    red_coeff                                     = 1.03
+    satcct_b                                      = 0.62
+    satcct_g                                      = 0.72
+    satcct                                        = 0.62
+    satcct_r                                      = 0.72
+    satcct_y                                      = 1.19
+    y_hue                                         = -13
+
+  [ Contrast / Tone ]
+    contrast_1                                    = 0.13
+    contrast_2                                    = 0.49
+    contrast_black                                = 1.95
+    gamma                                         = 14
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    high_lighting                                 = 1.875
+    highlight                                     = 8192
+    gamma_custom                                  = 0.00,0.12,0.25,0.20,0.50,0.60,0.75,0.87,1.00,1.00
+    tone_custom                                   = 0.00,0.00,0.25,0.18,0.50,0.55,0.75,0.82,1.00,0.96
+    tone                                          = 26
+
+  [ Brightness / Exposure ]
+    dehazed_expo                                  = 1.375
+    gpu.highlights                                = 1.0
+    lighting                                      = 0.750
+
+  [ Vignette ]
+    gpu.vignette_end                              = 1.9
+    gpu.vignette_start                            = 0.13
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharp_gain_macro                              = 30.0
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_noise                                    = 
+    luma_smoothing                                = 1.625
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    smoothing_sabre                               = 
+    suppress_hot_pixels                           = 1
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_range_minus                               = -1.375
+    hdr_range_plus                                = 9.0
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+
+  [ ISO / Exposure Tuning ]
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🎞️ Retro Film
+    volume_processing                             = 29.0
+
+
+================================================================================
+  PROFILE p11: 🌁 JPN Style
+================================================================================
+  Total params in this profile: 84
+
+  [ Color / Saturation ]
+    chroma_a                                      = 
+    chroma_b                                      = 
+    b_hue                                         = 5
+    blue_coeff                                    = 1.1
+    color_transform                               = 16
+    g_hue                                         = 13
+    global_hue                                    = 0
+    green_coeff                                   = 1.09
+    r_hue                                         = -13
+    red_coeff                                     = 1.0
+    satcct_b                                      = 0.82
+    satcct_g                                      = 0.91
+    satcct                                        = 0.72
+    satcct_r                                      = 0.91
+    satcct_y                                      = 1.09
+    y_hue                                         = -13
+    tun_col_sat_par_1                             = 1.19
+    tun_col_sat_par_2                             = 1.49
+
+  [ Contrast / Tone ]
+    contrast_1                                    = 0.091
+    contrast_2                                    = 0.43
+    contrast_black                                = 1.70
+    gamma                                         = 5
+    gpu.contrast                                  = 1.0
+    gpu.gamma                                     = 1.0
+    highlight                                     = 1280 ( *)
+    gamma_custom                                  = 0.00,0.11,0.25,0.20,0.50,0.53,0.75,0.78,1.00,0.93
+    tone_custom                                   = 0.00,0.00,0.25,0.26,0.50,0.60,0.75,0.85,1.00,1.00
+    tone                                          = 26
+
+  [ Brightness / Exposure ]
+    br                                            = 0.1
+    exposition                                    = 
+    gpu.highlights                                = 1.0
+    lighting                                      = 0.875
+
+  [ Sharpness ]
+    polysharp_radius_large                        = 
+    polysharp_radius_med                          = 
+    polysharp_radius_small                        = 
+    sharp_gain                                    = 
+    sharpness_a                                   = 
+    sharpness_b                                   = 
+
+  [ Noise / Denoise ]
+    denoise                                       = 
+    fix_sabre_noise                               = 1672 (*)
+    hot_pixel_suppression                         = 30.0
+    luma_denoise_new_a                            = 
+    luma_noise                                    = 
+    luma_smoothing                                = 1.0625
+    lutnoisefix                                   = 
+    noise_reduction_adjust                        = 
+    sabre_denoise_control                         = 0.250
+    smoothing_sabre                               = -1
+    spatial_a                                     = 
+    spatial_b                                     = 
+    suppress_hot_pixels                           = 1
+    temporal_a                                    = 
+    temporal_b                                    = 
+
+  [ HDR / Bracketing ]
+    downsample_factor                             = 1
+    hdr_effect_intensity                          = 0.625
+    hdr_range_minus                               = -3.0
+    max_bracketed_tet_ratio                       = 
+    max_relative_tet_factor                       = 
+    shastafactor                                  = 
+    with_lowest_score                             = 0
+    with_tet_mismatch                             = 0
+
+  [ AWB / White Balance ]
+    bb                                            = 1.9
+    bg                                            = -0.9
+    cg2                                           = 1.054
+    cg3                                           = 0.816 (Default CG2)
+    cg4                                           = -0.29329
+    enable_cct                                    = 1
+    enable_color                                  = 1
+    gb                                            = 0.15
+    gg                                            = 1.0
+    gr                                            = -0.15
+    cct_wb_offset                                 = 1.0
+    wb_color_space                                = 0
+    wb_correction                                 = 0
+    rb                                            = 0.15
+    rg                                            = -1.1
+    rr                                            = 2.0
+
+  [ ISO / Exposure Tuning ]
+    iso_expo_tuning                               = 
+    iso                                           = 
+    luma_a                                        = 
+    luma_b                                        = 
+
+  [ LUT / Profile ]
+    profile_title                                 = 🌁 JPN Style
+    volume_processing                             = 29.0
+
+  [ JPEG Quality ]
+    hardjpgquality                                = 
+
+================================================================================
+  END OF FILE
+================================================================================

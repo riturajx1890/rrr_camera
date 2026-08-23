@@ -1,0 +1,587 @@
+================================================================================
+  RRR CAMERA — KOTLIN + JETPACK COMPOSE STEP-BY-STEP DEVELOPMENT PLAN
+  Approach: 3-6 files per step, test before next step, one filter per step
+  Supersedes: RRR_Camera_Step_By_Step_Plan.txt (that plan was Flutter-based;
+              this project is 100% native Kotlin + Compose — see
+              RRR_Camera_Project_Structure.txt for the architecture this
+              plan builds against)
+  Total Steps: 35
+  Author: Ritu Raj Rudra
+================================================================================
+
+  RULE: Complete each step fully, build + install on a real device, then move on.
+  RULE: Never skip a step. Each step builds on the previous.
+  RULE: Camera/video/ML steps need a real device — emulator camera is unreliable.
+  RULE: Every filter gets its own dedicated step. Never batch multiple filters
+        into one step — each one needs its own visual verification pass.
+  RULE: Order of concern is: does it work > is it fast > does it look right.
+        Filters ship before Portrait/Night — filters are a color-science layer
+        on top of a working capture pipeline (low risk). Portrait and Night
+        are the hardest engineering in the app (ML segmentation, depth, multi-
+        frame merge) — they come after the core is proven stable, not before.
+
+================================================================================
+  PHASE 1 — PROJECT FOUNDATION                                    [ COMPLETE ]
+  Goal: Compose app runs, blank dark screen, no crash, portrait-locked
+================================================================================
+
+STEP 01 — Gradle + Compose Scaffold                                    [DONE]
+--------------------------------------------------------------------------------
+  Files:
+    1. gradle/libs.versions.toml         ← Kotlin 2.2.10 (AGP 9 built-in),
+                                            Compose BOM 2026.06.01, CameraX 1.5.1
+    2. app/build.gradle.kts              ← namespace com.rrrcamera.app, Compose on
+    3. app/src/main/AndroidManifest.xml  ← camera/mic/media perms, portrait lock
+    4. MainActivity.kt                   ← ComponentActivity, setContent
+    5. RRRCameraApplication.kt
+    6. ui/theme/Color.kt + Theme.kt + Type.kt  ← forced-dark RRRCameraTheme
+
+  Result: app-debug.apk builds clean. Verify on-device: black screen, no
+  crash, no rotation.
+
+================================================================================
+  PHASE 2 — PHOTO CAPTURE CORE
+  Goal: Live viewfinder on screen, tap shutter, ISP-tuned photo saved
+================================================================================
+
+STEP 02 — Tuning Constants + Utils
+--------------------------------------------------------------------------------
+  Files:
+    1. core/tuning/IspTuningConstants.kt   ← AWB=20, JPEG=97, CW/D50/D65 gains,
+                                              sharpness gain, luma A/B from XML
+    2. core/utils/DeviceCapability.kt      ← RAM/sensor/CPU tier detection
+    3. core/utils/HexDecoder.kt            ← decodes hex-encoded XML values
+    4. core/utils/ResolutionHelper.kt      ← maps device tier to resolutions
+    5. core/constants/AppStrings.kt
+
+  Goal: Pure Kotlin, no Android/UI dependency. Compiles clean.
+  Test: Unit test IspTuningConstants values match the XML reference exactly.
+
+--------------------------------------------------------------------------------
+
+STEP 03 — Data Models + Repository Contracts
+--------------------------------------------------------------------------------
+  Files:
+    1. data/model/CameraConfig.kt        ← lens, mode, resolution, fps
+    2. data/model/CaptureMode.kt         ← enum: Photo/Video/Portrait/Night/Pro
+    3. data/model/MediaItem.kt           ← photo/video file reference
+    4. data/repository/CameraRepository.kt   ← interface only
+    5. domain/entity/MediaEntity.kt
+
+  Goal: Domain/data skeleton compiles. No camera hardware touched yet.
+  Test: dependencies compile, no lint errors.
+
+--------------------------------------------------------------------------------
+
+STEP 04 — CameraEngine Bring-Up (CameraX + Camera2Interop)
+--------------------------------------------------------------------------------
+  Files:
+    1. camera/CameraEngine.kt        ← ProcessCameraProvider, Preview +
+                                        ImageCapture use cases, lifecycle bind
+    2. camera/IspTuning.kt           ← applies IspTuningConstants via
+                                        Camera2Interop CaptureRequestOptions
+    3. data/repository/CameraRepositoryImpl.kt  ← calls CameraEngine directly
+    4. viewmodel/CameraViewModel.kt  ← selectedMode, isCapturing, currentLens,
+                                        flashMode (StateFlow)
+
+  Goal: Camera session opens, preview stream running.
+  Test: Logcat confirms session opened + ISP CaptureRequest keys applied.
+        No crash on launch. (No UI yet — verified via logcat only.)
+
+--------------------------------------------------------------------------------
+
+STEP 05 — Viewfinder On Screen
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/shared/Viewfinder.kt   ← AndroidView(PreviewView) wrapper
+    2. ui/screen/CameraScreen.kt           ← hosts Viewfinder full-bleed
+    3. core/constants/AppRoutes.kt
+    4. ui/navigation/RRRNavHost.kt         ← NavHost, camera route only for now
+    5. MainActivity.kt                     ← update: setContent { RRRNavHost() }
+
+  Goal: Live camera preview visible full-screen on device.
+  Test: Real camera feed shows. No AndroidView lifecycle leaks (rotate device,
+        background/foreground the app, preview survives).
+
+--------------------------------------------------------------------------------
+
+STEP 06 — Basic Photo Capture
+--------------------------------------------------------------------------------
+  Files:
+    1. domain/usecase/CapturePhotoUseCase.kt
+    2. data/repository/GalleryRepository.kt      ← interface
+    3. data/repository/GalleryRepositoryImpl.kt  ← MediaStore JPEG save
+    4. ui/component/photo/PhotoShutter.kt
+    5. ui/component/shared/ModeBar.kt   ← Photo/Video/Portrait/Night/Pro labels
+                                           (only Photo active for now)
+
+  Goal: Tap shutter → photo saved to gallery.
+  Test: Take 5 photos. Check gallery + EXIF. JPEG quality 97 confirmed.
+        Compare sharpness against stock camera app.
+
+--------------------------------------------------------------------------------
+
+STEP 07 — Capture Controls + Lens Switch
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/photo/PhotoControlsBar.kt
+    2. ui/component/shared/FlashButton.kt
+    3. ui/component/shared/FlipCameraButton.kt
+    4. domain/usecase/SwitchLensUseCase.kt
+
+  Goal: Flash toggle + front/back camera switch working.
+  Test: Front camera confirmed on-device (mirrored correctly). Flash forces
+        on/off/auto correctly in a dark room.
+
+  >>> MILESTONE: PHOTO MODE COMPLETE <<<
+  Test across 3+ lighting conditions, confirm ISP tuning is visibly sharper /
+  more accurate WB than the stock camera app before moving on.
+
+================================================================================
+  PHASE 3 — VIDEO CAPTURE
+  Goal: Full video recording, all resolutions, stabilization
+================================================================================
+
+STEP 08 — Video Recording Core
+--------------------------------------------------------------------------------
+  Files:
+    1. camera/VideoRecorder.kt          ← CameraX VideoCapture, 1080p baseline
+    2. domain/usecase/RecordVideoUseCase.kt
+    3. viewmodel/VideoViewModel.kt
+    4. ui/component/video/VideoShutter.kt
+
+  Goal: Record a 1080p clip, saved via MediaStore.
+  Test: Record 30s. Playback in gallery app — no corruption, audio in sync.
+
+--------------------------------------------------------------------------------
+
+STEP 09 — Resolution, FPS, Stabilization
+--------------------------------------------------------------------------------
+  Files:
+    1. camera/VideoRecorder.kt (update)   ← add 2K/4K, 30/60fps, OIS+EIS
+                                             flags from tuning XML
+    2. ui/component/video/VideoResolutionPicker.kt
+    3. ui/component/video/VideoControlsBar.kt
+    4. ui/component/video/VideoTimerDisplay.kt
+
+  Goal: Record at 1080p60 / 2K30 / 4K30, stabilization visibly active.
+  Test: Record 1 min at each resolution/fps combo. Walk-test for OIS/EIS
+        smoothness vs. stock camera.
+
+  >>> MILESTONE: VIDEO MODE COMPLETE <<<
+
+================================================================================
+  PHASE 4 — FILTER ENGINE  (one filter per step, 12 filters total)
+  Goal: 12 baked-in filters, live preview, swipeable strip
+================================================================================
+
+STEP 10 — Filter Architecture (no visuals yet)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/BaseFilter.kt         ← interface: name, id, isPremium,
+                                         profile, lutAsset
+    2. profiles/FilterRegistry.kt     ← empty registry: all/free/premium lists
+    3. core/tuning/FilterTuningConstants.kt  ← scaffolding for the 12-profile
+                                                170-param-type AGC structure
+    4. viewmodel/FilterViewModel.kt
+    5. domain/usecase/ApplyFilterUseCase.kt
+
+  Goal: Architecture compiles. Registry returns an empty list. No visual
+  change to the app yet.
+
+--------------------------------------------------------------------------------
+
+STEP 11 — GPU Filter Renderer (highest-risk step in this phase)
+--------------------------------------------------------------------------------
+  Files:
+    1. camera/GpuFilterRenderer.kt   ← OpenGL ES pipeline, applies a 3D LUT +
+                                        color matrix to a frame buffer
+    2. assets/luts/neutral.cube      ← identity LUT for validation only
+
+  Goal: Renderer applies a neutral/identity LUT with ZERO visible color shift.
+  Test: Side-by-side capture with renderer on vs. off — pixel-identical.
+        Validate this before writing a single real filter profile — every
+        filter step after this depends on the renderer being colorimetrically
+        correct.
+
+--------------------------------------------------------------------------------
+
+STEP 12 — Filter 1: Main (neutral baseline, free)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/main/MainProfile.kt    ← AGC p0: contrast_black=0.85, neutral
+                                          saturation, full ISP XML values active
+    2. profiles/main/MainPreview.kt    ← @Composable filter-strip thumbnail
+    3. profiles/FilterRegistry.kt (update)  ← register Main
+    4. ui/component/shared/FilterStrip.kt   ← horizontal LazyRow carousel
+                                               (first entry)
+
+  Goal: Main filter selectable, capture routes through GpuFilterRenderer even
+  at neutral. Filter strip visible in viewfinder.
+
+--------------------------------------------------------------------------------
+
+STEP 13 — Filter 2: ZEISS (free)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/zeiss/ZeissProfile.kt   ← AGC p1: contrast_black=1.90,
+                                           cool WB, r_hue=-3, satcct=1.05
+    2. profiles/zeiss/ZeissPreview.kt
+    3. assets/luts/zeiss.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Swipe Main → ZEISS. Visibly higher contrast + cooler tone confirmed
+  against the AGC reference numbers.
+
+--------------------------------------------------------------------------------
+
+STEP 14 — Filter 3: Kodak Gold (free tier complete)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/kodakgold/KodakGoldProfile.kt  ← AGC p9: sat=1.19,
+                                                  contrast_black=2.20, warm
+    2. profiles/kodakgold/KodakGoldPreview.kt
+    3. assets/luts/kodak_gold.cube
+    4. profiles/FilterRegistry.kt (update)  ← free = [Main, ZEISS, Kodak Gold]
+
+  Goal: All 3 free filters complete and swipeable.
+  >>> MILESTONE: FREE TIER FILTERS COMPLETE <<<
+
+--------------------------------------------------------------------------------
+
+STEP 15 — Filter 4: Leica (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/leica/LeicaProfile.kt   ← AGC p4: sat=1.19, contrast_black=1.45,
+                                           warm tones, classic film emulation
+    2. profiles/leica/LeicaPreview.kt
+    3. assets/luts/leica.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Leica visibly warmer with classic film contrast vs. Main.
+
+--------------------------------------------------------------------------------
+
+STEP 16 — Filter 5: Hasselblad (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/hasselblad/HasselbladProfile.kt   ← AGC p6: sat=1.13,
+                                                     contrast_black=1.90,
+                                                     rich midtones, neutral WB
+    2. profiles/hasselblad/HasselbladPreview.kt
+    3. assets/luts/hasselblad.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Hasselblad shows richer midtones vs. Leica — medium-format look.
+
+--------------------------------------------------------------------------------
+
+STEP 17 — Filter 6: Ink Painting (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/inkpainting/InkPaintingProfile.kt  ← AGC p2: sat=1.0,
+                                                      contrast_black=1.90,
+                                                      brightness=-0.30
+    2. profiles/inkpainting/InkPaintingPreview.kt
+    3. assets/luts/ink_painting.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Near-B&W look with strong edge contrast confirmed.
+
+--------------------------------------------------------------------------------
+
+STEP 18 — Filter 7: Dark Macro (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/darkmacro/DarkMacroProfile.kt   ← AGC p3: sat=1.13,
+                                                   vignette=0.3, HDR=0.5
+    2. profiles/darkmacro/DarkMacroPreview.kt
+    3. assets/luts/dark_macro.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Vignette + HDR bump visible, tuned look confirmed on close-up shots.
+
+--------------------------------------------------------------------------------
+
+STEP 19 — Filter 8: Anime Blue (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/animeblue/AnimeBlueProfile.kt   ← AGC p5: sat=1.19,
+                                                   contrast_black=1.90,
+                                                   brightness=-0.39
+    2. profiles/animeblue/AnimeBluePreview.kt
+    3. assets/luts/anime_blue.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Crushed shadows, vivid blue shift confirmed.
+
+--------------------------------------------------------------------------------
+
+STEP 20 — Filter 9: Sunset (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/sunset/SunsetProfile.kt   ← AGC p7: contrast_black=2.50
+                                             (most extreme in the set),
+                                             brightness=0.11, warm shift
+    2. profiles/sunset/SunsetPreview.kt
+    3. assets/luts/sunset.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Extreme 2.5x contrast clearly visible without clipping to unusable.
+
+--------------------------------------------------------------------------------
+
+STEP 21 — Filter 10: Pink (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/pink/PinkProfile.kt   ← AGC p8: sat=1.05, contrast_black=1.90,
+                                         soft pink hue shift, pastel skin tones
+    2. profiles/pink/PinkPreview.kt
+    3. assets/luts/pink.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Pastel skin tones confirmed on a portrait test shot.
+
+--------------------------------------------------------------------------------
+
+STEP 22 — Filter 11: Retro Film (premium)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/retrofilm/RetroFilmProfile.kt   ← AGC p10: contrast_black=1.95,
+                                                   vignette=0.13, desaturated
+    2. profiles/retrofilm/RetroFilmPreview.kt
+    3. assets/luts/retro_film.cube
+    4. profiles/FilterRegistry.kt (update)
+
+  Goal: Faded highlights, lifted shadows, light vignette confirmed.
+
+--------------------------------------------------------------------------------
+
+STEP 23 — Filter 12: JPN Style (premium, final filter)
+--------------------------------------------------------------------------------
+  Files:
+    1. profiles/jpnstyle/JpnStyleProfile.kt   ← AGC p11: sat=1.19,
+                                                 contrast_black=1.70,
+                                                 brightness=0.10
+    2. profiles/jpnstyle/JpnStylePreview.kt
+    3. assets/luts/jpn_style.cube
+    4. profiles/FilterRegistry.kt (update)  ← all 12 filters now registered
+
+  Goal: Swipe through all 12 filters end to end. All 12 save correctly with
+  the correct look.
+  >>> MILESTONE: ALL 12 FILTERS COMPLETE <<<
+
+--------------------------------------------------------------------------------
+
+STEP 24 — Filter Strip Polish + Freemium Gating
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/shared/FilterStrip.kt (update)  ← lock icon on premium
+                                                        tiles pre-purchase
+    2. viewmodel/FilterViewModel.kt (update)         ← isPremiumUser gating
+    3. ui/component/shared/ExposureSlider.kt
+    4. ui/component/photo/PhotoTimer.kt
+    5. ui/component/photo/PhotoModeIndicator.kt
+
+  Goal: Full 12-filter strip polished with thumbnails, premium ones locked.
+  >>> MILESTONE: FILTER ENGINE COMPLETE <<<
+
+================================================================================
+  PHASE 5 — PORTRAIT MODE  (hardest ML work in the app — proceed carefully)
+  Goal: Background-blur portrait shots with clean edges
+================================================================================
+
+STEP 25 — Segmentation Engine
+--------------------------------------------------------------------------------
+  Files:
+    1. ml/SegmentationEngine.kt         ← TFLite selfie segmentation
+    2. assets/models/selfie_segmenter.tflite
+    3. data/datasource/MlEngine.kt      ← TFLite model loader (shared by all
+                                           ML features from here on)
+
+  Goal: Segmentation mask produced from a live frame, verified via debug
+  overlay or logged confidence — no capture UI yet.
+
+--------------------------------------------------------------------------------
+
+STEP 26 — Depth + Bokeh Compute
+--------------------------------------------------------------------------------
+  Files:
+    1. ml/DepthEstimator.kt             ← MiDaS TFLite depth map
+    2. assets/models/midas_v2_small.tflite
+    3. domain/usecase/CapturePortraitUseCase.kt  ← mask + depth → blur radius
+
+  Goal: Depth map generated, blur radius correctly graduated by distance on
+  a test image (not just a flat mask cutout).
+
+--------------------------------------------------------------------------------
+
+STEP 27 — Portrait UI + Capture
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/portrait/PortraitShutter.kt
+    2. ui/component/portrait/PortraitBokehSlider.kt   ← f/1.4–f/16 style control
+    3. ui/component/portrait/PortraitDepthOverlay.kt  ← debug depth overlay
+    4. viewmodel/CameraViewModel.kt (update)          ← portrait mode wiring
+
+  Goal: Portrait photo — subject sharp, background blurred, edges clean
+  (no halo/bleed around hair or glasses).
+  >>> MILESTONE: PORTRAIT MODE COMPLETE <<<
+
+================================================================================
+  PHASE 6 — NIGHT MODE
+  Goal: Multi-frame low-light capture, brighter + cleaner than stock
+================================================================================
+
+STEP 28 — Night Multi-Frame Capture
+--------------------------------------------------------------------------------
+  Files:
+    1. domain/usecase/CaptureNightUseCase.kt   ← burst capture + merge logic
+    2. ui/component/night/NightShutter.kt
+    3. ui/component/night/NightExposureBar.kt  ← exposure-time selector
+
+  Goal: Night photo — visibly brighter, less noise than a single-frame low-
+  light shot AND than the stock camera app's night mode.
+  >>> MILESTONE: NIGHT MODE COMPLETE <<<
+
+================================================================================
+  PHASE 7 — ZOOM
+  Goal: Multi-lens switching + sharper-than-digital zoom
+================================================================================
+
+STEP 29 — Zoom Control + Lens Switching
+--------------------------------------------------------------------------------
+  Files:
+    1. viewmodel/ZoomViewModel.kt
+    2. ui/component/zoom/ZoomControl.kt        ← pinch + 1x/2x/5x buttons
+    3. ui/component/zoom/ZoomLevelIndicator.kt
+
+  Goal: Pinch-to-zoom smooth, correct physical lens switch on multi-lens
+  devices at the documented crossover points.
+
+--------------------------------------------------------------------------------
+
+STEP 30 — Super-Res Zoom
+--------------------------------------------------------------------------------
+  Files:
+    1. ml/SuperResEngine.kt             ← ESRGAN-lite TFLite upscaler
+    2. assets/models/esrgan_lite.tflite
+    3. domain/usecase (update: capture use cases route zoom>1x stills through
+       SuperResEngine)
+
+  Goal: 2x zoom photo sharper than plain digital zoom — side-by-side compare
+  with the stock camera app's 2x.
+  >>> MILESTONE: ZOOM COMPLETE <<<
+
+================================================================================
+  PHASE 8 — PRO MODE, SETTINGS, GALLERY, MONETIZATION
+  Goal: App feels complete and production ready
+================================================================================
+
+STEP 31 — Pro Manual Controls
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/pro/ProIsoSlider.kt          ← ISO 50–6400
+    2. ui/component/pro/ProShutterSpeedDial.kt   ← 1/4000 to 30s
+    3. ui/component/pro/ProWbSelector.kt         ← 2000K–8000K + auto
+    4. camera/CameraEngine.kt (update)           ← manual CaptureRequest
+                                                    overrides for ISO/shutter/WB
+
+  Goal: Pro mode manual controls all functional, visible exposure/WB change
+  confirmed on-device.
+
+--------------------------------------------------------------------------------
+
+STEP 32 — Settings Screen + DataStore
+--------------------------------------------------------------------------------
+  Files:
+    1. viewmodel/SettingsViewModel.kt
+    2. ui/screen/SettingsScreen.kt
+    3. ui/component/settings/isp/JpegQualitySetting.kt   ← 90/95/97/100
+    4. ui/component/settings/video/StabilizationSetting.kt
+    5. ui/component/settings/video/ResolutionSetting.kt + FpsSetting.kt
+
+  Goal: Settings persist via DataStore. Change JPEG quality, confirm next
+  photo's EXIF reflects it.
+
+--------------------------------------------------------------------------------
+
+STEP 33 — Remaining Settings + Gallery
+--------------------------------------------------------------------------------
+  Files:
+    1. ui/component/settings/photo/HdrSetting.kt
+    2. ui/component/settings/photo/RawSetting.kt
+    3. ui/component/settings/photo/TimerSetting.kt
+    4. ui/component/settings/photo/GridSetting.kt
+    5. ui/screen/GalleryScreen.kt   ← Coil-loaded thumbnails
+    6. data/repository/GalleryRepositoryImpl.kt (update: paged gallery query)
+
+  Goal: Gallery shows all captured media (photo + video). Every remaining
+  toggle persists correctly across app restarts.
+
+--------------------------------------------------------------------------------
+
+STEP 34 — Monetization
+--------------------------------------------------------------------------------
+  Files:
+    1. monetization/BillingManager.kt   ← Play Billing premium unlock
+    2. monetization/AdManager.kt        ← AdMob banner/interstitial, free tier
+    3. profiles/FilterRegistry.kt (update)  ← gating wired to BillingManager
+
+  Goal: Premium filters unlock after a completed purchase flow (sandbox
+  test). Ads show for free-tier users only, never for premium.
+
+--------------------------------------------------------------------------------
+
+STEP 35 — Final Polish + Ship Checklist
+--------------------------------------------------------------------------------
+  Files:
+    1. App icon + splash screen final pass
+    2. Full regression pass across all 5 modes (Photo/Video/Portrait/Night/Pro)
+       and all 12 filters
+    3. Performance pass on a flagship + a mid-range device
+
+  Goal: Every quality-bar item from RRR_Camera_Project_Structure.txt verified:
+  error-free build, fast/responsive shutter, adaptive per device tier, color
+  science reads natural (not over-processed) on every filter.
+  >>> MILESTONE: SHIP READY <<<
+
+================================================================================
+  STEP SUMMARY
+================================================================================
+
+  Phase 1 — Foundation                Step  01        11 files   [COMPLETE]
+  Phase 2 — Photo Capture Core        Steps 02-07      27 files
+  Phase 3 — Video Capture             Steps 08-09       8 files
+  Phase 4 — Filter Engine             Steps 10-24      59 files  (12 filters,
+                                                                   1 per step)
+  Phase 5 — Portrait Mode             Steps 25-27      10 files
+  Phase 6 — Night Mode                Step  28           3 files
+  Phase 7 — Zoom                      Steps 29-30        7 files
+  Phase 8 — Pro/Settings/Gallery/Mon. Steps 31-35       23 files
+  ─────────────────────────────────────────────────────────────
+  TOTAL                               35 Steps        148 files
+
+================================================================================
+  TESTING CHECKLIST PER STEP
+================================================================================
+
+  After every step before moving on:
+  [ ] ./gradlew assembleDebug — zero errors
+  [ ] Install + launch on a real device — no crash
+  [ ] Verify this step's specific "Goal" line above, on-device
+  [ ] Test on at least 2 devices if possible (flagship + mid-range)
+  [ ] Git commit with step number in message
+
+================================================================================
+  GIT COMMIT CONVENTION
+================================================================================
+
+  feat(step-04): camera engine bring-up — cameraX + camera2interop isp
+  feat(step-13): zeiss filter — profile, preview, lut
+  fix(step-06): shutter double-tap crash
+  test(step-04): camera viewmodel unit tests
+
+================================================================================
+  END OF FILE
+================================================================================
