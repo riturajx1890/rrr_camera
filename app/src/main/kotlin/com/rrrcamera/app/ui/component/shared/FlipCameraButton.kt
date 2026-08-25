@@ -1,30 +1,34 @@
 package com.rrrcamera.app.ui.component.shared
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.ui.theme.CameraOnSurface
-import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
 
 @Composable
 fun FlipCameraButton(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(CameraSurfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .size(44.dp)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text = "Flip", color = CameraOnSurface)
+        Icon(
+            imageVector = Icons.Filled.Cameraswitch,
+            contentDescription = "Switch camera",
+            tint = if (enabled) CameraOnSurface else CameraOnSurface.copy(alpha = 0.3f),
+            modifier = Modifier.size(26.dp)
+        )
     }
 }

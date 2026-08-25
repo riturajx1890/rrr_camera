@@ -1,56 +1,138 @@
 package com.rrrcamera.app.camera
 
 import android.hardware.camera2.CaptureRequest
-import android.util.Range
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.Preview
-import com.rrrcamera.app.core.tuning.IspTuningConstants
+import android.util.Log
+import com.rrrcamera.app.data.model.FlashMode
+
+private const val TAG = "IspTuning"
+
+// A real vendor AWB extension index (confirmed present on some OEMs, e.g.
+// Nothing Phone) — NOT a guess. Only ever set when the device's own
+// CONTROL_AWB_AVAILABLE_MODES characteristic actually lists it (see
+// CameraEngine.supportsVendorAwb), so this never forces an unadvertised enum
+// value the HAL didn't say it supports.
+private const val AWB_MODE_VENDOR = 20
 
 /**
- * Applies only the tuning-XML values that have a real, standard Camera2
- * CaptureRequest equivalent: JPEG quality, AE target fps, video
- * stabilization, and quality-biased noise/edge processing on the still
- * capture (not on Preview — HIGH_QUALITY noise/edge modes are only
- * guaranteed fast enough for a single still shot, not a live repeating
- * feed, so Preview is left on the platform default to avoid stutter).
- *
- * pref_awb_key=20 and the cw/d50/d65/d75 rg-bg pairs from the XML are NOT
- * applied here: AWB "mode 20" is a Google Camera-internal algorithm index,
- * not a valid CaptureRequest.CONTROL_AWB_MODE value (which tops out around
- * 9), and the rg/bg pairs are AWB calibration chromaticity points used by
- * an algorithm to interpolate color temperature — not gains you feed
- * directly into COLOR_CORRECTION_GAINS. Faking either mapping here would
- * risk visibly wrong color. That part of the "look" (contrast, saturation,
- * hue, LUTs) is realized as an actual post-process pass in
- * GpuFilterRenderer.kt (Phase 4) instead of a CaptureRequest override.
+ * Builds real Camera2 CaptureRequest options — ported from the working,
+ * device-tested Camera2 engine in the sibling Flutter project (same author,
+ * same tuning values, verified on real hardware) rather than designed fresh.
+ * Two entry points: [applyToPreview] for the repeating preview/video request,
+ * [applyToCapture] for a still-JPEG TEMPLATE_STILL_CAPTURE request.
  */
 object IspTuning {
 
-    fun applyToPreview(builder: Preview.Builder) {
-        val interop = Camera2Interop.Extender(builder)
-        interop.setCaptureRequestOption(
-            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-            Range(IspTuningConstants.AE_TARGET_FPS, IspTuningConstants.AE_TARGET_FPS)
-        )
-        if (IspTuningConstants.VIDEO_STABILIZATION_ENABLED) {
-            interop.setCaptureRequestOption(
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+    fun applyToPreview(
+        builder: CaptureRequest.Builder,
+        flashMode: FlashMode,
+        isFrontCamera: Boolean,
+        supportsVendorAwb: Boolean
+    ) {
+        applyCapturePipeline(builder, isFrontCamera, supportsVendorAwb)
+        safe("AF-preview") {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        }
+        applyOis(builder)
+        applyAeFlashPreview(builder, flashMode)
+    }
+
+    fun applyToCapture(
+        builder: CaptureRequest.Builder,
+        flashMode: FlashMode,
+        isFrontCamera: Boolean,
+        supportsVendorAwb: Boolean,
+        jpegQuality: Int
+    ) {
+        applyCapturePipeline(builder, isFrontCamera, supportsVendorAwb)
+        safe("AF-capture") {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            builder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+        }
+        applyOis(builder)
+        applyAeFlashCapture(builder, flashMode)
+        builder.set(CaptureRequest.JPEG_QUALITY, jpegQuality.toByte())
+    }
+
+    // ── Shared pipeline settings — applied to both preview and capture ──────
+    private fun applyCapturePipeline(builder: CaptureRequest.Builder, isFrontCamera: Boolean, supportsVendorAwb: Boolean) {
+        safe("AWB") {
+            val awbMode = if (isFrontCamera || !supportsVendorAwb) CaptureRequest.CONTROL_AWB_MODE_AUTO else AWB_MODE_VENDOR
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, awbMode)
+        } fallback {
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+        }
+        safe("EdgeMode") {
+            builder.set(CaptureRequest.EDGE_MODE, if (isFrontCamera) CaptureRequest.EDGE_MODE_FAST else CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+        }
+        safe("NoiseReduction") {
+            builder.set(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                if (isFrontCamera) CaptureRequest.NOISE_REDUCTION_MODE_FAST else CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
             )
+        }
+        safe("ToneMap") { builder.set(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_HIGH_QUALITY) }
+        safe("ShadingMode") { builder.set(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY) }
+        safe("EffectMode") { builder.set(CaptureRequest.CONTROL_EFFECT_MODE, CaptureRequest.CONTROL_EFFECT_MODE_OFF) }
+        safe("AwbLock") { builder.set(CaptureRequest.CONTROL_AWB_LOCK, false) }
+    }
+
+    private fun applyOis(builder: CaptureRequest.Builder) {
+        safe("OIS") {
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
         }
     }
 
-    fun applyToImageCapture(builder: ImageCapture.Builder) {
-        builder.setJpegQuality(IspTuningConstants.JPEG_QUALITY)
-        val interop = Camera2Interop.Extender(builder)
-        interop.setCaptureRequestOption(
-            CaptureRequest.NOISE_REDUCTION_MODE,
-            CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
-        )
-        interop.setCaptureRequestOption(
-            CaptureRequest.EDGE_MODE,
-            CaptureRequest.EDGE_MODE_HIGH_QUALITY
-        )
+    private fun applyAeFlashPreview(builder: CaptureRequest.Builder, flashMode: FlashMode) {
+        safe("AE-preview flash=$flashMode") {
+            when (flashMode) {
+                FlashMode.ON -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                }
+                FlashMode.OFF -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                FlashMode.AUTO -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+            }
+        }
+    }
+
+    private fun applyAeFlashCapture(builder: CaptureRequest.Builder, flashMode: FlashMode) {
+        safe("AE-capture flash=$flashMode") {
+            when (flashMode) {
+                FlashMode.ON -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+                }
+                FlashMode.OFF -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                FlashMode.AUTO -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                }
+            }
+        }
+    }
+
+    // ── Tiny DSL to swallow unsupported-key exceptions per device ───────────
+    private fun safe(tag: String, block: () -> Unit): Fallback {
+        return try {
+            block()
+            Fallback(null)
+        } catch (e: Exception) {
+            Log.d(TAG, "[$tag] not supported: ${e.message}")
+            Fallback(e)
+        }
+    }
+
+    private class Fallback(private val error: Exception?) {
+        infix fun fallback(block: () -> Unit) {
+            if (error != null) try { block() } catch (_: Exception) { }
+        }
     }
 }

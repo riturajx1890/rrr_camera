@@ -11,10 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAccentDim
 import com.rrrcamera.app.ui.theme.CameraShutterWhite
 
-private val OUTER_DIAMETER = 72.dp
+private val OUTER_DIAMETER = 76.dp
 private val INNER_INSET = 12.dp
 
 @Composable
@@ -27,7 +28,7 @@ fun PhotoShutter(
         modifier = modifier
             .size(OUTER_DIAMETER)
             .clip(CircleShape)
-            .border(width = 4.dp, color = CameraShutterWhite, shape = CircleShape)
+            .border(width = 3.5.dp, color = if (isCapturing) CameraAccentDim else CameraAccent, shape = CircleShape)
             .clickable(enabled = !isCapturing, onClick = onCapture),
         contentAlignment = Alignment.Center
     ) {
@@ -35,7 +36,7 @@ fun PhotoShutter(
             modifier = Modifier
                 .size(OUTER_DIAMETER - INNER_INSET)
                 .clip(CircleShape)
-                .background(if (isCapturing) CameraOnSurfaceMuted else CameraShutterWhite)
+                .background(if (isCapturing) CameraShutterWhite.copy(alpha = 0.54f) else CameraShutterWhite)
         )
     }
 }

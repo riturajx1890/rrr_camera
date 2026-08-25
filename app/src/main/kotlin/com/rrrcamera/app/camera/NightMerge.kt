@@ -1,0 +1,195 @@
+package com.rrrcamera.app.camera
+
+import android.graphics.Bitmap
+import kotlin.math.abs
+
+// Both in downsampled-proxy pixels, not full-resolution pixels — see the
+// class doc for why. Kept small deliberately: the search cost is
+// (2*radius+1)^2 candidate shifts, each scanning the whole (downsampled)
+// frame, so this stays cheap enough for a "run well on budget devices"
+// app rather than technically more accurate but slow.
+private const val ALIGN_SEARCH_RADIUS = 8
+private const val ALIGN_DOWNSAMPLE = 8
+
+/**
+ * Classical (non-ML) multi-frame night merge: aligns N handheld burst
+ * frames of the same static-ish scene by translation only, then merges
+ * them with a per-pixel MEDIAN (not mean). Median naturally rejects
+ * outlier pixels from anything that moved between frames (ghosting) while
+ * still averaging down random shot/read noise across the frames that do
+ * agree — noise is random per frame, so combining N frames reduces it,
+ * roughly by sqrt(N) for i.i.d. noise. That's a well-established imaging
+ * result, not a guess; it's the actual point of a multi-frame night merge.
+ *
+ * Alignment is translation-only (dx, dy), found by block-matching a
+ * downsampled grayscale proxy of each frame against the first frame,
+ * searching a small pixel radius for the offset with the lowest
+ * sum-of-absolute-differences. This does NOT correct rotation or
+ * perspective change — a real simplification, defensible because a rapid
+ * handheld burst's frame-to-frame motion is dominated by translation over
+ * that short a window, not full 6-DOF motion. A proper feature-based
+ * (ORB/RANSAC-style) alignment would handle more motion but is
+ * substantially more complex to get right without on-device iteration.
+ *
+ * Note on memory: alignFrames still holds each frame's raw pixel array
+ * alongside its shifted/aligned copy simultaneously (shiftPixels reads the
+ * original to produce a new array, it isn't in-place) — for a large burst
+ * (12 frames) that's a real remaining peak-memory cost this doesn't
+ * eliminate, only [merge]'s bitmap recycling below does. A fully streaming,
+ * one-frame-at-a-time rewrite would remove it but is a substantially bigger
+ * change; not done here.
+ */
+object NightMerge {
+
+    /**
+     * Recycles every bitmap in [frames] once its pixels are copied out —
+     * callers must not use them afterward. Holding N full-resolution
+     * frames simultaneously (plus the caller's own copies before this
+     * call) was a real OutOfMemoryError source on-device for larger burst
+     * counts; freeing each one immediately after extracting its IntArray
+     * meaningfully lowers the peak.
+     */
+    fun merge(frames: List<Bitmap>): Bitmap {
+        require(frames.size >= 2) { "Night merge needs at least 2 frames, got ${frames.size}" }
+        val width = frames[0].width
+        val height = frames[0].height
+        for (frame in frames) {
+            require(frame.width == width && frame.height == height) {
+                "All night-merge frames must share the same dimensions"
+            }
+        }
+
+        val framePixels = frames.map { frame ->
+            val pixels = IntArray(width * height)
+            frame.getPixels(pixels, 0, width, 0, 0, width, height)
+            frame.recycle()
+            pixels
+        }
+
+        val merged = mergePixels(framePixels, width, height)
+
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        output.setPixels(merged, 0, width, 0, 0, width, height)
+        return output
+    }
+
+    /**
+     * Pure pixel-array version of [merge] — no Bitmap/Android framework
+     * dependency, so it's directly unit-testable on the JVM.
+     */
+    internal fun mergePixels(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
+        val aligned = alignFrames(framePixels, width, height)
+        return medianMerge(aligned, width, height)
+    }
+
+    /** Shifts every frame after the first to align with the first frame's translation offset (edge-clamped). */
+    internal fun alignFrames(framePixels: List<IntArray>, width: Int, height: Int): List<IntArray> {
+        if (width < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1) ||
+            height < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1)
+        ) {
+            // Frame too small for a meaningful proxy search window (e.g. a
+            // test image) — skip alignment rather than search a
+            // degenerate/empty region.
+            return framePixels
+        }
+
+        val referenceProxy = downsampleLuma(framePixels[0], width, height, ALIGN_DOWNSAMPLE)
+        val proxyWidth = width / ALIGN_DOWNSAMPLE
+        val proxyHeight = height / ALIGN_DOWNSAMPLE
+
+        return framePixels.mapIndexed { index, pixels ->
+            if (index == 0) return@mapIndexed pixels
+            val proxy = downsampleLuma(pixels, width, height, ALIGN_DOWNSAMPLE)
+            val (dx, dy) = bestShift(referenceProxy, proxy, proxyWidth, proxyHeight)
+            shiftPixels(pixels, width, height, dx * ALIGN_DOWNSAMPLE, dy * ALIGN_DOWNSAMPLE)
+        }
+    }
+
+    private fun downsampleLuma(pixels: IntArray, width: Int, height: Int, factor: Int): FloatArray {
+        val outW = width / factor
+        val outH = height / factor
+        val out = FloatArray(outW * outH)
+        for (y in 0 until outH) {
+            for (x in 0 until outW) {
+                val p = pixels[(y * factor) * width + (x * factor)]
+                val r = (p ushr 16) and 0xFF
+                val g = (p ushr 8) and 0xFF
+                val b = p and 0xFF
+                out[y * outW + x] = 0.2126f * r + 0.7152f * g + 0.0722f * b
+            }
+        }
+        return out
+    }
+
+    /** Searches +/-ALIGN_SEARCH_RADIUS proxy pixels for the (dx,dy) minimizing sum-of-absolute-differences against the reference. */
+    private fun bestShift(reference: FloatArray, candidate: FloatArray, width: Int, height: Int): Pair<Int, Int> {
+        var bestDx = 0
+        var bestDy = 0
+        var bestSad = Float.MAX_VALUE
+        val margin = ALIGN_SEARCH_RADIUS
+
+        for (dy in -ALIGN_SEARCH_RADIUS..ALIGN_SEARCH_RADIUS) {
+            for (dx in -ALIGN_SEARCH_RADIUS..ALIGN_SEARCH_RADIUS) {
+                var sad = 0f
+                var count = 0
+                var y = margin
+                while (y < height - margin) {
+                    var x = margin
+                    while (x < width - margin) {
+                        sad += abs(reference[y * width + x] - candidate[(y + dy) * width + (x + dx)])
+                        count++
+                        x += 2 // stride-2 sampling keeps the search cheap
+                    }
+                    y += 2
+                }
+                val avgSad = if (count > 0) sad / count else Float.MAX_VALUE
+                if (avgSad < bestSad) {
+                    bestSad = avgSad
+                    bestDx = dx
+                    bestDy = dy
+                }
+            }
+        }
+        return bestDx to bestDy
+    }
+
+    private fun shiftPixels(pixels: IntArray, width: Int, height: Int, dx: Int, dy: Int): IntArray {
+        if (dx == 0 && dy == 0) return pixels
+        val out = IntArray(pixels.size)
+        for (y in 0 until height) {
+            val sy = (y + dy).coerceIn(0, height - 1)
+            for (x in 0 until width) {
+                val sx = (x + dx).coerceIn(0, width - 1)
+                out[y * width + x] = pixels[sy * width + sx]
+            }
+        }
+        return out
+    }
+
+    internal fun medianMerge(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
+        val out = IntArray(width * height)
+        val frameCount = framePixels.size
+        val rBuf = IntArray(frameCount)
+        val gBuf = IntArray(frameCount)
+        val bBuf = IntArray(frameCount)
+        for (i in out.indices) {
+            for (f in 0 until frameCount) {
+                val p = framePixels[f][i]
+                rBuf[f] = (p ushr 16) and 0xFF
+                gBuf[f] = (p ushr 8) and 0xFF
+                bBuf[f] = p and 0xFF
+            }
+            rBuf.sort()
+            gBuf.sort()
+            bBuf.sort()
+            val a = (framePixels[0][i] ushr 24) and 0xFF
+            out[i] = (a shl 24) or (median(rBuf) shl 16) or (median(gBuf) shl 8) or median(bBuf)
+        }
+        return out
+    }
+
+    private fun median(sorted: IntArray): Int {
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2 else sorted[mid]
+    }
+}

@@ -15,10 +15,10 @@ import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.ui.theme.CameraRecordRed
 import com.rrrcamera.app.ui.theme.CameraShutterWhite
 
-private val OUTER_DIAMETER = 72.dp
+private val OUTER_DIAMETER = 76.dp
 private val CIRCLE_INSET = 12.dp
 private val SQUARE_INSET = 24.dp
-private val SQUARE_CORNER = 6.dp
+private val SQUARE_CORNER = 10.dp
 
 @Composable
 fun VideoShutter(

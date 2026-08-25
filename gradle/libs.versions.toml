@@ -10,9 +10,27 @@ composeBom = "2026.06.01"
 activityCompose = "1.11.0"
 lifecycleCompose = "2.10.0"
 navigationCompose = "2.9.8"
-cameraX = "1.5.1"
 coroutines = "1.11.0"
 splashscreen = "1.0.1"
+exifinterface = "1.4.1"
+datastorePreferences = "1.2.1"
+# Pinned below 3.4.x deliberately: Coil 3.5.0 (and 3.4.0) are built against
+# Kotlin 2.4.0's stdlib, newer than this project's Kotlin 2.2.10 compiler
+# plugin — that mismatch is a hard compiler error ("compiled with an
+# incompatible version of Kotlin"), not a warning. 3.3.0 is the latest Coil3
+# release built against Kotlin 2.2.0, which this project's 2.2.10 compiler
+# reads fine (a later patch within the same language version). Re-check this
+# if bumping the Kotlin plugin version later.
+coil = "3.3.0"
+# Pinned below 2.x deliberately: com.google.ai.edge.litert:litert 2.1.0
+# through at least 2.2.0 (both verified) pull in litert-api as a transitive
+# dependency, and both artifacts declare the same Android namespace
+# ("com.google.ai.edge.litert") in their manifests — AGP 9's manifest
+# merger rejects that as a hard error ("Namespace ... is used in multiple
+# modules and/or libraries"). 1.4.2 (the last pre-2.x release) doesn't have
+# this split and builds clean. Re-check this if bumping the version later —
+# don't just jump to "latest" without re-testing processDebugMainManifest.
+litert = "1.4.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -27,17 +45,17 @@ androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graph
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycleCompose" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleCompose" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
-androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "cameraX" }
-androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "cameraX" }
-androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "cameraX" }
-androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "cameraX" }
-androidx-camera-video = { group = "androidx.camera", name = "camera-video", version.ref = "cameraX" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastorePreferences" }
+coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

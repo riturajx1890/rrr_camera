@@ -7,4 +7,10 @@
         <item name="colorPrimary">@color/camera_accent</item>
         <item name="colorSurface">@color/camera_surface</item>
     </style>
+
+    <style name="Theme.RRRCamera.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/camera_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.RRRCamera</item>
+    </style>
 </resources>

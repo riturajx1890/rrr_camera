@@ -1,18 +1,18 @@
 package com.rrrcamera.app.ui.component.shared
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FlashAuto
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.data.model.FlashMode
+import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraOnSurface
-import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
 
 /** Taps cycle OFF -> AUTO -> ON -> OFF. */
 @Composable
@@ -21,18 +21,17 @@ fun FlashButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val label = when (flashMode) {
-        FlashMode.OFF -> "Flash Off"
-        FlashMode.AUTO -> "Flash Auto"
-        FlashMode.ON -> "Flash On"
+    val icon = when (flashMode) {
+        FlashMode.OFF -> Icons.Filled.FlashOff
+        FlashMode.AUTO -> Icons.Filled.FlashAuto
+        FlashMode.ON -> Icons.Filled.FlashOn
     }
-    Box(
+    Icon(
+        imageVector = icon,
+        contentDescription = "Flash: $flashMode",
+        tint = if (flashMode == FlashMode.ON) CameraAccent else CameraOnSurface,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(CameraSurfaceVariant)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(text = label, color = CameraOnSurface)
-    }
+            .padding(8.dp)
+    )
 }

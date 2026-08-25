@@ -1,27 +1,36 @@
 package com.rrrcamera.app.data.repository
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
-import androidx.camera.core.ImageCapture
+import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.data.model.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
 
-    override fun createPhotoOutputOptions(displayName: String): ImageCapture.OutputFileOptions {
+    override suspend fun writeNewPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri = withContext(Dispatchers.IO) {
         val contentValues = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RRR Camera")
+            // Same folder the stock camera app saves to (DCIM/Camera, the
+            // standard Android convention basically every OEM's own camera
+            // app uses) rather than a separate "Pictures/RRR Camera"
+            // subfolder — the "RRR_" filename prefix is what distinguishes
+            // this app's own shots, not a dedicated folder.
+            put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera")
         }
-        return ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            contentValues
-        ).build()
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+            ?: error("MediaStore insert returned null")
+        context.contentResolver.openOutputStream(uri)?.use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)
+        } ?: error("Could not open output stream for $uri")
+        uri
     }
 
     override suspend fun readPhoto(uri: Uri): MediaItem.Photo = withContext(Dispatchers.IO) {
@@ -62,5 +71,137 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
             }
         }
         MediaItem.Video(uri, uri.lastPathSegment.orEmpty(), System.currentTimeMillis(), 0, 0, 0)
+    }
+
+    override suspend fun readPhotoBitmap(uri: Uri): Bitmap = withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: error("Could not decode photo at $uri")
+    }
+
+    // BitmapFactory.decodeStream above returns pixels in the sensor's native
+    // (unrotated) orientation and ignores the EXIF Orientation tag — the tag
+    // is what actually makes a device-mounted-landscape sensor's output show
+    // upright. FilterRenderer only recolors pixels, it never rotates them,
+    // so the original tag still correctly describes how to display the
+    // filtered result too. Read it here, before overwritePhoto truncates the
+    // file and the original tag is lost with it.
+    override suspend fun readExifOrientation(uri: Uri): Int = withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+    }
+
+    // "wt" = write + truncate — without truncating, some providers append
+    // instead of replacing the original CameraX-saved JPEG bytes.
+    // Bitmap.compress writes no EXIF data at all, so the orientation tag has
+    // to be reapplied afterward or every filtered photo saves rotated wrong.
+    override suspend fun overwritePhoto(uri: Uri, bitmap: Bitmap, exifOrientation: Int, jpegQuality: Int): Unit = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: error("Could not open output stream for $uri")
+        stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it) }
+        if (exifOrientation != ExifInterface.ORIENTATION_NORMAL) {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation.toString())
+                exif.saveAttributes()
+            }
+        }
+        // Both writes above go through a raw stream/file descriptor rather
+        // than a ContentResolver update, so MediaStore never learns the file
+        // changed — it keeps serving whatever thumbnail/metadata it cached
+        // right after CameraX's original (unfiltered) save. Touching
+        // DATE_MODIFIED forces MediaStore to invalidate that cache, which is
+        // what GalleryThumbnail.kt's loadThumbnail() (and the system Gallery
+        // app) actually read.
+        val touch = ContentValues().apply {
+            put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000)
+        }
+        context.contentResolver.update(uri, touch, null, null)
+        Unit
+    }
+
+    // Used to discard the intermediate under/over-exposed bracket shots
+    // once CaptureHdrUseCase has fused them into the kept (normal-exposure)
+    // photo — those two aren't meant to persist in the gallery on their own.
+    override suspend fun deletePhoto(uri: Uri): Unit = withContext(Dispatchers.IO) {
+        context.contentResolver.delete(uri, null, null)
+        Unit
+    }
+
+    // MediaStore.Files (not two separate Images/Video queries) so photo and
+    // video rows can be sorted together in one pass. Photos/videos now land
+    // in the SAME folder the stock camera app uses (DCIM/Camera — see
+    // writeNewPhoto / VideoRecorder), not a dedicated RRR-only subfolder, so
+    // filtering by RELATIVE_PATH would show every stock-app photo too.
+    // Filtered by the "RRR_" filename prefix instead — the same marker that
+    // distinguishes this app's own shots for the user.
+    //
+    // Sorted by DATE_ADDED, not DATE_TAKEN — DATE_TAKEN isn't reliably
+    // populated for every video row across OEM MediaStore implementations,
+    // DATE_ADDED is. DATE_TAKEN is still preferred per-item when present
+    // (falls back to DATE_ADDED*1000 otherwise) since it's the more accurate
+    // "when was this actually captured" value MediaItem exposes elsewhere.
+    override suspend fun queryRecentMedia(limit: Int): List<MediaItem> = withContext(Dispatchers.IO) {
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.DATE_TAKEN,
+            MediaStore.Files.FileColumns.DATE_ADDED,
+            MediaStore.Files.FileColumns.WIDTH,
+            MediaStore.Files.FileColumns.HEIGHT,
+            MediaStore.Files.FileColumns.DURATION
+        )
+        val selection = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? " +
+            "AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
+        val selectionArgs = arrayOf(
+            // SQL LIKE's "_" wildcard matches any single character, so this
+            // also matches a theoretical "RRRXfoo.jpg" — a real but harmless
+            // over-match (nothing else plausibly names files that way);
+            // not worth an ESCAPE clause for.
+            "RRR_%",
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+        )
+        // Appending LIMIT onto the sortOrder clause is a well-established,
+        // long-working technique against MediaStore's provider (which passes
+        // this string mostly verbatim into the underlying SQL query) — no
+        // Bundle-based QUERY_ARG_LIMIT here since that's API 30+ only and
+        // this app's minSdk is 24.
+        val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC LIMIT $limit"
+
+        val items = mutableListOf<MediaItem>()
+        context.contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+            val dateTakenCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_TAKEN)
+            val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
+            val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.WIDTH)
+            val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.HEIGHT)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DURATION)
+
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val name = cursor.getString(nameCol).orEmpty()
+                val dateTaken = cursor.getLong(dateTakenCol).takeIf { it > 0 } ?: (cursor.getLong(dateAddedCol) * 1000)
+                val width = cursor.getInt(widthCol)
+                val height = cursor.getInt(heightCol)
+
+                when (cursor.getInt(typeCol)) {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> {
+                        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                        items += MediaItem.Photo(uri, name, dateTaken, width, height)
+                    }
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> {
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        items += MediaItem.Video(uri, name, dateTaken, width, height, cursor.getLong(durationCol))
+                    }
+                }
+            }
+        }
+        items
     }
 }

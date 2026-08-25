@@ -1,40 +1,200 @@
 package com.rrrcamera.app.ui.component.shared
 
-import androidx.camera.view.PreviewView
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.view.TextureView
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.viewmodel.CameraViewModel
 
 @Composable
 fun Viewfinder(
     cameraViewModel: CameraViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFocusTap: (Offset) -> Unit = {}
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val config by cameraViewModel.config.collectAsStateWithLifecycle()
-    val previewView = remember {
-        PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+
+    var surfaceTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    // Bumped on ON_RESUME to force the camera-(re)open LaunchedEffect below
+    // to re-run even though none of its other keys changed — raw Camera2 has
+    // no CameraX-style automatic lifecycle binding, so pause/resume across a
+    // backgrounding is now this composable's own responsibility.
+    var resumeTrigger by remember { mutableIntStateOf(0) }
+
+    val textureView = remember {
+        TextureView(context).apply {
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                    surfaceTexture = st
+                    viewSize = IntSize(width, height)
+                }
+
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                    viewSize = IntSize(width, height)
+                }
+
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    surfaceTexture = null
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
         }
     }
 
-    // CameraX's bindToLifecycle ties the session to lifecycleOwner itself
-    // (auto stop/resume on background/foreground) — no manual teardown here.
-    // Re-keyed on config.lens and config.mode so a lens switch or a Photo<->
-    // Video mode change actually rebinds the session (different use cases
-    // are bound per mode) instead of only updating inert state.
-    LaunchedEffect(lifecycleOwner, config.lens, config.mode) {
-        cameraViewModel.startCamera(lifecycleOwner, previewView.surfaceProvider)
+    // Re-keyed on everything CameraEngine.open needs: which physical camera
+    // (lens/activeCameraId), mode (different session shape for video), video
+    // quality/fps/stabilization (baked into the session at open time), and
+    // jpegQuality (still capture-time knob, but also worth an open() refresh
+    // for a settings-value round-trip guarantee — cheap since it's the same
+    // path).
+    LaunchedEffect(
+        lifecycleOwner,
+        surfaceTexture,
+        resumeTrigger,
+        config.lens,
+        config.mode,
+        config.videoQuality,
+        config.videoFps,
+        config.stabilizationEnabled,
+        config.jpegQuality,
+        config.activeCameraId
+    ) {
+        val texture = surfaceTexture ?: return@LaunchedEffect
+        if (viewSize.width == 0 || viewSize.height == 0) return@LaunchedEffect
+        cameraViewModel.startCamera(texture, viewSize.width, viewSize.height)
     }
 
-    AndroidView(modifier = modifier, factory = { previewView })
+    LaunchedEffect(viewSize, config.sensorOrientation, config.previewBufferWidth, config.previewBufferHeight, config.lens) {
+        if (viewSize.width == 0 || viewSize.height == 0) return@LaunchedEffect
+        textureView.setTransform(
+            computePreviewTransform(
+                viewWidth = viewSize.width,
+                viewHeight = viewSize.height,
+                bufferWidth = config.previewBufferWidth,
+                bufferHeight = config.previewBufferHeight,
+                rotationDegrees = config.sensorOrientation,
+                mirror = config.lens == Lens.FRONT
+            )
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> cameraViewModel.pauseCamera()
+                Lifecycle.Event.ON_RESUME -> resumeTrigger++
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            cameraViewModel.pauseCamera()
+        }
+    }
+
+    // Read inside the gesture coroutines via rememberUpdatedState rather than
+    // as a pointerInput key — restarting the gesture detector on every zoom
+    // tick (from our own setZoomRatio calls) would drop mid-pinch pointer
+    // tracking.
+    val latestConfig by rememberUpdatedState(config)
+
+    AndroidView(
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                    val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                    cameraViewModel.focusAt(nx, ny)
+                    onFocusTap(offset)
+                }
+            }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    // Single-finger taps/drags leave zoom at 1f (no scale
+                    // component), so this only fires for genuine pinches —
+                    // it can't fight with the tap detector above.
+                    if (zoom == 1f) return@detectTransformGestures
+                    val cfg = latestConfig
+                    val newRatio = (cfg.zoomRatio * zoom).coerceIn(cfg.zoomMinRatio, cfg.zoomMaxRatio)
+                    cameraViewModel.setZoomRatio(newRatio)
+                }
+            },
+        factory = { textureView }
+    )
+}
+
+/**
+ * TextureView draws its SurfaceTexture buffer stretched to exactly fill the
+ * view's own bounds by default, ignoring both the buffer's real aspect ratio
+ * and its sensor-mounted rotation — CameraX's PreviewView used to handle all
+ * of this internally. This is Google's own verified Camera2Basic sample
+ * algorithm (Camera2BasicFragment.configureTransform), specialized for this
+ * app always being in its natural/portrait orientation (screenOrientation
+ * ="portrait" in the manifest — the sample's own version additionally reads
+ * the CURRENT display rotation to handle a rotating UI, which this app never
+ * has). The subtle, easy-to-get-wrong part (confirmed by getting it wrong on
+ * a real device first, then fetching Google's actual source to compare): the
+ * pre-rotation "undo the default stretch" rect must use the buffer's
+ * dimensions PRE-SWAPPED (height, width, not width, height) — rotate is the
+ * LAST op applied to any given point (postRotate/postScale apply in the
+ * order added), so the earlier rect-mapping step has to already reason in
+ * post-rotation-shaped terms.
+ */
+internal fun computePreviewTransform(
+    viewWidth: Int,
+    viewHeight: Int,
+    bufferWidth: Int,
+    bufferHeight: Int,
+    rotationDegrees: Int,
+    mirror: Boolean
+): Matrix {
+    val matrix = Matrix()
+    if (viewWidth <= 0 || viewHeight <= 0 || bufferWidth <= 0 || bufferHeight <= 0) return matrix
+
+    val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
+    val centerX = viewRect.centerX()
+    val centerY = viewRect.centerY()
+
+    when (rotationDegrees) {
+        90, 270 -> {
+            val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
+            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
+            matrix.postScale(scale, scale, centerX, centerY)
+            matrix.postRotate(rotationDegrees.toFloat(), centerX, centerY)
+        }
+        180 -> matrix.postRotate(180f, centerX, centerY)
+    }
+
+    if (mirror) matrix.postScale(-1f, 1f, centerX, centerY)
+    return matrix
 }

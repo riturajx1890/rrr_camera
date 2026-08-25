@@ -5,7 +5,7 @@
               this project is 100% native Kotlin + Compose — see
               RRR_Camera_Project_Structure.txt for the architecture this
               plan builds against)
-  Total Steps: 35
+  Total Steps: 39
   Author: Ritu Raj Rudra
 ================================================================================
 
@@ -19,6 +19,17 @@
         on top of a working capture pipeline (low risk). Portrait and Night
         are the hardest engineering in the app (ML segmentation, depth, multi-
         frame merge) — they come after the core is proven stable, not before.
+  RULE: ML runtime is LiteRT — Google's successor to TFLite (rebranded Sept
+        2024; TFLite is now maintenance-only). Model files stay in the same
+        .tflite format/extension, only the runtime package changes
+        (com.google.ai.edge.litert). Every ML step below is written against
+        LiteRT, not the old TFLite APIs.
+  RULE: Skin tone rendering must be accurate to the actual subject — never
+        auto-lightened toward a "fair"/pale average, and never crushed too
+        dark either. Most camera color science historically got tuned mainly
+        against lighter skin tones, so this needs an explicit, dedicated
+        correction pass rather than being left to fall out of general AWB/
+        tone-mapping. See Step 27.
 
 ================================================================================
   PHASE 1 — PROJECT FOUNDATION                                    [ COMPLETE ]
@@ -41,7 +52,8 @@ STEP 01 — Gradle + Compose Scaffold                                    [DONE]
 
 ================================================================================
   PHASE 2 — PHOTO CAPTURE CORE
-  Goal: Live viewfinder on screen, tap shutter, ISP-tuned photo saved
+  Goal: Live viewfinder on screen, tap shutter, ISP-tuned photo saved,
+  HDR recovers highlight/shadow detail on high-contrast scenes
 ================================================================================
 
 STEP 02 — Tuning Constants + Utils
@@ -133,16 +145,47 @@ STEP 07 — Capture Controls + Lens Switch
   Test: Front camera confirmed on-device (mirrored correctly). Flash forces
         on/off/auto correctly in a dark room.
 
+--------------------------------------------------------------------------------
+
+STEP 08 — HDR Capture (Auto Exposure Bracketing)
+--------------------------------------------------------------------------------
+  Files:
+    1. camera/CameraEngine.kt (update)       ← burst-captures at multiple AE
+                                                compensation offsets (e.g.
+                                                -2EV/0EV/+2EV), reusing the
+                                                same Camera2 AE-compensation
+                                                path ExposureSlider already
+                                                drives
+    2. camera/HdrMerge.kt                    ← classical exposure fusion
+                                                (Mertens-style: blends the
+                                                bracketed frames weighted by
+                                                per-pixel contrast/saturation/
+                                                well-exposedness) — a well-
+                                                established, non-ML HDR
+                                                technique. Distinct from Night
+                                                Mode's low-light merge (Step
+                                                31) — that solves noise in the
+                                                dark, this solves dynamic
+                                                range in high-contrast light
+    3. domain/usecase/CaptureHdrUseCase.kt   ← drives the bracketed burst +
+                                                HdrMerge, saves the result
+    4. viewmodel/CameraViewModel.kt (update) ← HDR toggle (auto/on/off)
+
+  Goal: In a high-contrast scene (bright sky + shaded foreground), an HDR
+  photo visibly recovers highlight and shadow detail that a single-frame
+  shot clips — confirmed side-by-side against HDR off.
+
   >>> MILESTONE: PHOTO MODE COMPLETE <<<
   Test across 3+ lighting conditions, confirm ISP tuning is visibly sharper /
-  more accurate WB than the stock camera app before moving on.
+  more accurate WB than the stock camera app, and HDR visibly recovers
+  highlight/shadow detail on a high-contrast scene, before moving on.
 
 ================================================================================
   PHASE 3 — VIDEO CAPTURE
   Goal: Full video recording, all resolutions, stabilization
 ================================================================================
 
-STEP 08 — Video Recording Core
+STEP 09 — Video Recording Core
 --------------------------------------------------------------------------------
   Files:
     1. camera/VideoRecorder.kt          ← CameraX VideoCapture, 1080p baseline
@@ -155,7 +198,7 @@ STEP 08 — Video Recording Core
 
 --------------------------------------------------------------------------------
 
-STEP 09 — Resolution, FPS, Stabilization
+STEP 10 — Resolution, FPS, Stabilization
 --------------------------------------------------------------------------------
   Files:
     1. camera/VideoRecorder.kt (update)   ← add 2K/4K, 30/60fps, OIS+EIS
@@ -175,7 +218,7 @@ STEP 09 — Resolution, FPS, Stabilization
   Goal: 12 baked-in filters, live preview, swipeable strip
 ================================================================================
 
-STEP 10 — Filter Architecture (no visuals yet)
+STEP 11 — Filter Architecture (no visuals yet)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/BaseFilter.kt         ← interface: name, id, isPremium,
@@ -191,22 +234,38 @@ STEP 10 — Filter Architecture (no visuals yet)
 
 --------------------------------------------------------------------------------
 
-STEP 11 — GPU Filter Renderer (highest-risk step in this phase)
+STEP 12 — Filter Renderer (highest-risk step in this phase)
 --------------------------------------------------------------------------------
   Files:
-    1. camera/GpuFilterRenderer.kt   ← OpenGL ES pipeline, applies a 3D LUT +
-                                        color matrix to a frame buffer
-    2. assets/luts/neutral.cube      ← identity LUT for validation only
+    1. camera/FilterRenderer.kt      ← CPU pixel pipeline (brightness, tone
+                                        curve, saturation, vignette) over a
+                                        Bitmap.getPixels()/setPixels() int
+                                        array — not a GLES shader. An earlier
+                                        GLES/GLSL implementation shipped two
+                                        device-only-reproducible GPU-driver
+                                        bugs (3D LUT half-texel misalignment,
+                                        hard-clipping linear contrast) that no
+                                        JVM test could catch before a real
+                                        device did; the CPU pipeline behaves
+                                        identically on every device and its
+                                        core transform is directly unit-
+                                        testable
+    2. camera/ColorTransform.kt      ← tone-curve (Catmull-Rom) and
+                                        saturation math
+    3. assets/luts/neutral.cube      ← identity LUT, kept for when real per-
+                                        filter color-grade data eventually
+                                        replaces the placeholder mappings
 
-  Goal: Renderer applies a neutral/identity LUT with ZERO visible color shift.
-  Test: Side-by-side capture with renderer on vs. off — pixel-identical.
-        Validate this before writing a single real filter profile — every
-        filter step after this depends on the renderer being colorimetrically
-        correct.
+  Goal: Renderer applies a neutral/identity transform with ZERO visible
+  color shift.
+  Test: JVM unit test — identity profile leaves every pixel byte-for-byte
+        unchanged. Validate this before writing a single real filter
+        profile — every filter step after this depends on the renderer
+        being colorimetrically correct.
 
 --------------------------------------------------------------------------------
 
-STEP 12 — Filter 1: Main (neutral baseline, free)
+STEP 13 — Filter 1: Main (neutral baseline, free)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/main/MainProfile.kt    ← AGC p0: contrast_black=0.85, neutral
@@ -216,12 +275,12 @@ STEP 12 — Filter 1: Main (neutral baseline, free)
     4. ui/component/shared/FilterStrip.kt   ← horizontal LazyRow carousel
                                                (first entry)
 
-  Goal: Main filter selectable, capture routes through GpuFilterRenderer even
+  Goal: Main filter selectable, capture routes through FilterRenderer even
   at neutral. Filter strip visible in viewfinder.
 
 --------------------------------------------------------------------------------
 
-STEP 13 — Filter 2: ZEISS (free)
+STEP 14 — Filter 2: ZEISS (free)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/zeiss/ZeissProfile.kt   ← AGC p1: contrast_black=1.90,
@@ -235,7 +294,7 @@ STEP 13 — Filter 2: ZEISS (free)
 
 --------------------------------------------------------------------------------
 
-STEP 14 — Filter 3: Kodak Gold (free tier complete)
+STEP 15 — Filter 3: Kodak Gold (free tier complete)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/kodakgold/KodakGoldProfile.kt  ← AGC p9: sat=1.19,
@@ -249,7 +308,7 @@ STEP 14 — Filter 3: Kodak Gold (free tier complete)
 
 --------------------------------------------------------------------------------
 
-STEP 15 — Filter 4: Leica (premium)
+STEP 16 — Filter 4: Leica (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/leica/LeicaProfile.kt   ← AGC p4: sat=1.19, contrast_black=1.45,
@@ -262,7 +321,7 @@ STEP 15 — Filter 4: Leica (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 16 — Filter 5: Hasselblad (premium)
+STEP 17 — Filter 5: Hasselblad (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/hasselblad/HasselbladProfile.kt   ← AGC p6: sat=1.13,
@@ -276,7 +335,7 @@ STEP 16 — Filter 5: Hasselblad (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 17 — Filter 6: Ink Painting (premium)
+STEP 18 — Filter 6: Ink Painting (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/inkpainting/InkPaintingProfile.kt  ← AGC p2: sat=1.0,
@@ -290,7 +349,7 @@ STEP 17 — Filter 6: Ink Painting (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 18 — Filter 7: Dark Macro (premium)
+STEP 19 — Filter 7: Dark Macro (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/darkmacro/DarkMacroProfile.kt   ← AGC p3: sat=1.13,
@@ -299,11 +358,13 @@ STEP 18 — Filter 7: Dark Macro (premium)
     3. assets/luts/dark_macro.cube
     4. profiles/FilterRegistry.kt (update)
 
-  Goal: Vignette + HDR bump visible, tuned look confirmed on close-up shots.
+  Goal: Vignette bump visible, tuned look confirmed on close-up shots. (AGC's
+  HDR=0.5 here is a multi-frame-bracketing parameter, not a color-matrix
+  value — out of scope for this filter step; real HDR capture is Step 08.)
 
 --------------------------------------------------------------------------------
 
-STEP 19 — Filter 8: Anime Blue (premium)
+STEP 20 — Filter 8: Anime Blue (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/animeblue/AnimeBlueProfile.kt   ← AGC p5: sat=1.19,
@@ -317,7 +378,7 @@ STEP 19 — Filter 8: Anime Blue (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 20 — Filter 9: Sunset (premium)
+STEP 21 — Filter 9: Sunset (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/sunset/SunsetProfile.kt   ← AGC p7: contrast_black=2.50
@@ -327,11 +388,13 @@ STEP 20 — Filter 9: Sunset (premium)
     3. assets/luts/sunset.cube
     4. profiles/FilterRegistry.kt (update)
 
-  Goal: Extreme 2.5x contrast clearly visible without clipping to unusable.
+  Goal: Extreme contrast clearly visible without clipping into off-hue
+  blotches — via the real tone_custom curve (see Step 12), not a naive
+  linear gain.
 
 --------------------------------------------------------------------------------
 
-STEP 21 — Filter 10: Pink (premium)
+STEP 22 — Filter 10: Pink (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/pink/PinkProfile.kt   ← AGC p8: sat=1.05, contrast_black=1.90,
@@ -344,7 +407,7 @@ STEP 21 — Filter 10: Pink (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 22 — Filter 11: Retro Film (premium)
+STEP 23 — Filter 11: Retro Film (premium)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/retrofilm/RetroFilmProfile.kt   ← AGC p10: contrast_black=1.95,
@@ -357,7 +420,7 @@ STEP 22 — Filter 11: Retro Film (premium)
 
 --------------------------------------------------------------------------------
 
-STEP 23 — Filter 12: JPN Style (premium, final filter)
+STEP 24 — Filter 12: JPN Style (premium, final filter)
 --------------------------------------------------------------------------------
   Files:
     1. profiles/jpnstyle/JpnStyleProfile.kt   ← AGC p11: sat=1.19,
@@ -373,7 +436,7 @@ STEP 23 — Filter 12: JPN Style (premium, final filter)
 
 --------------------------------------------------------------------------------
 
-STEP 24 — Filter Strip Polish + Freemium Gating
+STEP 25 — Filter Strip Polish + Freemium Gating
 --------------------------------------------------------------------------------
   Files:
     1. ui/component/shared/FilterStrip.kt (update)  ← lock icon on premium
@@ -388,27 +451,33 @@ STEP 24 — Filter Strip Polish + Freemium Gating
 
 ================================================================================
   PHASE 5 — PORTRAIT MODE  (hardest ML work in the app — proceed carefully)
-  Goal: Background-blur portrait shots with clean edges
+  Goal: Background-blur portrait shots with clean edges AND skin tone that
+  stays true to the subject — not lightened, not crushed dark
 ================================================================================
 
-STEP 25 — Segmentation Engine
+STEP 26 — Segmentation Engine
 --------------------------------------------------------------------------------
   Files:
-    1. ml/SegmentationEngine.kt         ← TFLite selfie segmentation
-    2. assets/models/selfie_segmenter.tflite
-    3. data/datasource/MlEngine.kt      ← TFLite model loader (shared by all
-                                           ML features from here on)
+    1. ml/SegmentationEngine.kt         ← LiteRT selfie segmentation
+    2. assets/models/selfie_segmenter.tflite  ← MediaPipe Selfie Segmentation
+                                                (Apache 2.0, ~450KB, general
+                                                variant), run through the
+                                                LiteRT runtime
+    3. data/datasource/MlEngine.kt      ← LiteRT model loader (shared by all
+                                           ML features from here on —
+                                           segmentation, depth, scene
+                                           detection, night denoise, super-res)
 
   Goal: Segmentation mask produced from a live frame, verified via debug
   overlay or logged confidence — no capture UI yet.
 
 --------------------------------------------------------------------------------
 
-STEP 26 — Depth + Bokeh Compute
+STEP 27 — Depth + Bokeh Compute
 --------------------------------------------------------------------------------
   Files:
-    1. ml/DepthEstimator.kt             ← MiDaS TFLite depth map
-    2. assets/models/midas_v2_small.tflite
+    1. ml/DepthEstimator.kt             ← MiDaS depth map via LiteRT
+    2. assets/models/midas_v2_small.tflite  ← MiDaS v2 small (MIT license)
     3. domain/usecase/CapturePortraitUseCase.kt  ← mask + depth → blur radius
 
   Goal: Depth map generated, blur radius correctly graduated by distance on
@@ -416,40 +485,140 @@ STEP 26 — Depth + Bokeh Compute
 
 --------------------------------------------------------------------------------
 
-STEP 27 — Portrait UI + Capture
+STEP 28 — Accurate Skin Tone Rendering
+--------------------------------------------------------------------------------
+  Files:
+    1. core/tuning/SkinToneConstants.kt   ← reference skin-tone target values
+                                             spanning the tonal range (light to
+                                             deep); sourced/verified at
+                                             implementation time — no
+                                             fabricated placeholder numbers
+    2. camera/SkinToneCorrection.kt       ← uses the Step 26 segmentation mask
+                                             to isolate skin-tone pixels and
+                                             applies a targeted correction so
+                                             the subject's actual tone is
+                                             preserved — warm and natural,
+                                             never pulled toward a lighter/
+                                             "fair" average, and never pushed
+                                             too dark either
+    3. domain/usecase/CapturePortraitUseCase.kt (update)  ← wires skin-tone
+                                             correction into the portrait
+                                             pipeline, after blur, before save
+
+  Goal: Portrait shots preserve the subject's real skin tone across a range
+  of subjects and lighting conditions — no auto-lightening/whitening bias,
+  no crushed-dark clipping either. This targets the same problem Google's
+  Pixel "Real Tone" work addressed: camera color science has historically
+  been tuned mainly against lighter skin tones, so darker/warmer tones
+  commonly render inaccurately (often over-brightened or desaturated) unless
+  the pipeline explicitly corrects for it.
+  Test: Capture the same subject across 3+ lighting conditions (daylight,
+  indoor tungsten, shade). Skin tone should stay consistent and accurate to
+  the subject — not shifted lighter or darker than reality in any of them.
+
+--------------------------------------------------------------------------------
+
+STEP 29 — Portrait UI + Capture
 --------------------------------------------------------------------------------
   Files:
     1. ui/component/portrait/PortraitShutter.kt
     2. ui/component/portrait/PortraitBokehSlider.kt   ← f/1.4–f/16 style control
     3. ui/component/portrait/PortraitDepthOverlay.kt  ← debug depth overlay
     4. viewmodel/CameraViewModel.kt (update)          ← portrait mode wiring
+                                                          (segmentation + depth
+                                                          + skin-tone correction)
 
   Goal: Portrait photo — subject sharp, background blurred, edges clean
-  (no halo/bleed around hair or glasses).
+  (no halo/bleed around hair or glasses), skin tone accurate per Step 28.
   >>> MILESTONE: PORTRAIT MODE COMPLETE <<<
 
 ================================================================================
-  PHASE 6 — NIGHT MODE
-  Goal: Multi-frame low-light capture, brighter + cleaner than stock
+  PHASE 6 — AI SCENE DETECTION
+  Goal: App recognizes what it's pointed at and quietly assists — suggests,
+  never forces
 ================================================================================
 
-STEP 28 — Night Multi-Frame Capture
+STEP 30 — Scene Classifier + Smart Capture Assist
 --------------------------------------------------------------------------------
   Files:
-    1. domain/usecase/CaptureNightUseCase.kt   ← burst capture + merge logic
+    1. ml/SceneClassifier.kt            ← lightweight MobileNet-class scene
+                                           classifier via LiteRT (food, sunset,
+                                           low-light, text/document, portrait,
+                                           landscape, macro categories); the
+                                           exact free/open model gets picked
+                                           and verified at implementation time
+                                           — not asserted here
+    2. assets/models/scene_classifier.tflite
+    3. viewmodel/CameraViewModel.kt (update)  ← exposes detectedScene state,
+                                                 suggests (never auto-forces) a
+                                                 mode/filter switch
+    4. ui/component/shared/SceneSuggestionBadge.kt  ← small dismissible badge,
+                                                        same pattern as
+                                                        PhotoModeIndicator
+
+  Goal: Point at a low-light scene → app suggests Night mode; point at a face
+  close-up → suggests Portrait. Suggestion only — a wrong guess costs nothing,
+  one tap to dismiss, never an automatic mode switch.
+  >>> MILESTONE: SCENE DETECTION COMPLETE <<<
+
+================================================================================
+  PHASE 7 — NIGHT MODE
+  Goal: Multi-frame low-light capture, brighter + cleaner than stock, with a
+  learned denoise pass closing the rest of the gap
+================================================================================
+
+STEP 31 — Night Multi-Frame Capture
+--------------------------------------------------------------------------------
+  Files:
+    1. domain/usecase/CaptureNightUseCase.kt   ← burst capture + classical
+                                                   multi-frame align/merge logic
     2. ui/component/night/NightShutter.kt
     3. ui/component/night/NightExposureBar.kt  ← exposure-time selector
 
   Goal: Night photo — visibly brighter, less noise than a single-frame low-
-  light shot AND than the stock camera app's night mode.
+  light shot, from the classical merge alone (before Step 32's learned
+  denoise pass is layered on top).
+
+--------------------------------------------------------------------------------
+
+STEP 32 — Learned Night Denoising
+--------------------------------------------------------------------------------
+  Files:
+    1. ml/NightDenoiser.kt              ← compact learned denoiser via LiteRT,
+                                           runs on the Step 31 merged frame
+                                           (not raw single frames — the
+                                           classical merge already did the
+                                           heavy lifting; this pass cleans up
+                                           residual noise/color blotching the
+                                           merge alone can't fully remove)
+    2. assets/models/night_denoiser.tflite  ← specific free/compact model to
+                                           be researched and selected at
+                                           implementation time (candidate
+                                           shape: a small U-Net-style denoiser
+                                           trained on paired noisy/clean low-
+                                           light data) — no model name/license
+                                           is asserted here; verify before
+                                           wiring it in
+    3. domain/usecase/CaptureNightUseCase.kt (update)  ← routes the merged
+                                           frame through NightDenoiser before
+                                           final save
+    4. core/utils/DeviceCapability.kt (reference, no change)  ← tier-gates
+                                           denoiser precision (INT8 on budget
+                                           devices, higher precision on
+                                           flagship) the same way it already
+                                           gates resolution
+
+  Goal: Night photo after the learned pass is visibly cleaner (less residual
+  color noise/blotching in shadows) than the classical-merge-only result from
+  Step 31, side-by-side, on the same low-light scene.
   >>> MILESTONE: NIGHT MODE COMPLETE <<<
 
 ================================================================================
-  PHASE 7 — ZOOM
+  PHASE 8 — ZOOM
   Goal: Multi-lens switching + sharper-than-digital zoom
 ================================================================================
 
-STEP 29 — Zoom Control + Lens Switching
+STEP 33 — Zoom Control + Lens Switching
 --------------------------------------------------------------------------------
   Files:
     1. viewmodel/ZoomViewModel.kt
@@ -461,10 +630,10 @@ STEP 29 — Zoom Control + Lens Switching
 
 --------------------------------------------------------------------------------
 
-STEP 30 — Super-Res Zoom
+STEP 34 — Super-Res Zoom
 --------------------------------------------------------------------------------
   Files:
-    1. ml/SuperResEngine.kt             ← ESRGAN-lite TFLite upscaler
+    1. ml/SuperResEngine.kt             ← ESRGAN-lite upscaler via LiteRT
     2. assets/models/esrgan_lite.tflite
     3. domain/usecase (update: capture use cases route zoom>1x stills through
        SuperResEngine)
@@ -474,11 +643,11 @@ STEP 30 — Super-Res Zoom
   >>> MILESTONE: ZOOM COMPLETE <<<
 
 ================================================================================
-  PHASE 8 — PRO MODE, SETTINGS, GALLERY, MONETIZATION
+  PHASE 9 — PRO MODE, SETTINGS, GALLERY, MONETIZATION
   Goal: App feels complete and production ready
 ================================================================================
 
-STEP 31 — Pro Manual Controls
+STEP 35 — Pro Manual Controls
 --------------------------------------------------------------------------------
   Files:
     1. ui/component/pro/ProIsoSlider.kt          ← ISO 50–6400
@@ -492,7 +661,7 @@ STEP 31 — Pro Manual Controls
 
 --------------------------------------------------------------------------------
 
-STEP 32 — Settings Screen + DataStore
+STEP 36 — Settings Screen + DataStore
 --------------------------------------------------------------------------------
   Files:
     1. viewmodel/SettingsViewModel.kt
@@ -506,10 +675,13 @@ STEP 32 — Settings Screen + DataStore
 
 --------------------------------------------------------------------------------
 
-STEP 33 — Remaining Settings + Gallery
+STEP 37 — Remaining Settings + Gallery
 --------------------------------------------------------------------------------
   Files:
-    1. ui/component/settings/photo/HdrSetting.kt
+    1. ui/component/settings/photo/HdrSetting.kt  ← wires to the real
+                                                      CaptureHdrUseCase from
+                                                      Step 08 (auto/on/off),
+                                                      not a placeholder toggle
     2. ui/component/settings/photo/RawSetting.kt
     3. ui/component/settings/photo/TimerSetting.kt
     4. ui/component/settings/photo/GridSetting.kt
@@ -517,11 +689,11 @@ STEP 33 — Remaining Settings + Gallery
     6. data/repository/GalleryRepositoryImpl.kt (update: paged gallery query)
 
   Goal: Gallery shows all captured media (photo + video). Every remaining
-  toggle persists correctly across app restarts.
+  toggle persists correctly across app restarts, including HDR mode.
 
 --------------------------------------------------------------------------------
 
-STEP 34 — Monetization
+STEP 38 — Monetization
 --------------------------------------------------------------------------------
   Files:
     1. monetization/BillingManager.kt   ← Play Billing premium unlock
@@ -533,13 +705,15 @@ STEP 34 — Monetization
 
 --------------------------------------------------------------------------------
 
-STEP 35 — Final Polish + Ship Checklist
+STEP 39 — Final Polish + Ship Checklist
 --------------------------------------------------------------------------------
   Files:
     1. App icon + splash screen final pass
-    2. Full regression pass across all 5 modes (Photo/Video/Portrait/Night/Pro)
-       and all 12 filters
+    2. Full regression pass across all 5 modes (Photo/Video/Portrait/Night/Pro),
+       HDR, AI scene suggestions, and all 12 filters
     3. Performance pass on a flagship + a mid-range device
+    4. Skin tone accuracy re-verified across a range of subjects/lighting
+       (Step 28) as part of the regression pass, not a one-time check
 
   Goal: Every quality-bar item from RRR_Camera_Project_Structure.txt verified:
   error-free build, fast/responsive shutter, adaptive per device tier, color
@@ -551,16 +725,17 @@ STEP 35 — Final Polish + Ship Checklist
 ================================================================================
 
   Phase 1 — Foundation                Step  01        11 files   [COMPLETE]
-  Phase 2 — Photo Capture Core        Steps 02-07      27 files
-  Phase 3 — Video Capture             Steps 08-09       8 files
-  Phase 4 — Filter Engine             Steps 10-24      59 files  (12 filters,
+  Phase 2 — Photo Capture Core        Steps 02-08      31 files  (incl. HDR)
+  Phase 3 — Video Capture             Steps 09-10       8 files
+  Phase 4 — Filter Engine             Steps 11-25      59 files  (12 filters,
                                                                    1 per step)
-  Phase 5 — Portrait Mode             Steps 25-27      10 files
-  Phase 6 — Night Mode                Step  28           3 files
-  Phase 7 — Zoom                      Steps 29-30        7 files
-  Phase 8 — Pro/Settings/Gallery/Mon. Steps 31-35       23 files
+  Phase 5 — Portrait Mode             Steps 26-29      13 files
+  Phase 6 — AI Scene Detection        Step  30           4 files
+  Phase 7 — Night Mode                Steps 31-32        7 files
+  Phase 8 — Zoom                      Steps 33-34        6 files
+  Phase 9 — Pro/Settings/Gallery/Mon. Steps 35-39       21 files
   ─────────────────────────────────────────────────────────────
-  TOTAL                               35 Steps        148 files
+  TOTAL                               39 Steps        160 files
 
 ================================================================================
   TESTING CHECKLIST PER STEP
@@ -578,7 +753,7 @@ STEP 35 — Final Polish + Ship Checklist
 ================================================================================
 
   feat(step-04): camera engine bring-up — cameraX + camera2interop isp
-  feat(step-13): zeiss filter — profile, preview, lut
+  feat(step-14): zeiss filter — profile, preview, lut
   fix(step-06): shutter double-tap crash
   test(step-04): camera viewmodel unit tests
 

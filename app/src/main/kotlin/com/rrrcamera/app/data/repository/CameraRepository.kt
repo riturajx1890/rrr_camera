@@ -1,26 +1,43 @@
 package com.rrrcamera.app.data.repository
 
+import android.graphics.SurfaceTexture
 import android.net.Uri
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.Preview
-import androidx.camera.video.VideoRecordEvent
-import androidx.lifecycle.LifecycleOwner
 import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.Lens
+import com.rrrcamera.app.data.model.VideoQuality
 import kotlinx.coroutines.flow.StateFlow
 
 interface CameraRepository {
     val config: StateFlow<CameraConfig>
-    val availableLenses: StateFlow<List<Lens>>
 
-    suspend fun bindPreview(lifecycleOwner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider?)
-    suspend fun capturePhoto(outputFileOptions: ImageCapture.OutputFileOptions): Result<Uri>
-    fun startVideoRecording(displayName: String, onEvent: (VideoRecordEvent) -> Unit)
-    fun stopVideoRecording()
+    suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int)
+
+    /** Closes the camera device — call on the app backgrounding (ON_PAUSE). Raw Camera2 has no CameraX-style automatic lifecycle binding, so this is now explicit; see Viewfinder's lifecycle observer. */
+    fun pauseCamera()
+
+    suspend fun capturePhoto(displayName: String): Result<Uri>
+
+    /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off these two calls instead. */
+    suspend fun startVideoRecording(): Result<Unit>
+    suspend fun stopVideoRecording(): Result<Uri?>
+
     fun setMode(mode: CaptureMode)
     fun switchLens(lens: Lens)
     fun setFlashMode(mode: FlashMode)
+    fun setVideoQuality(quality: VideoQuality)
+    fun setVideoFps(fps: Int)
+    fun setStabilizationEnabled(enabled: Boolean)
+    fun setJpegQuality(value: Int)
+    fun setExposureCompensation(value: Int)
     fun setZoomRatio(ratio: Float)
+    fun focusAt(x: Float, y: Float)
+
+    /** Long-press AE/AF lock — real hardware lock, not simulated. Not wired to any UI yet (lands with the Stage 2 UI pass). */
+    fun lockFocusAt(x: Float, y: Float)
+    fun unlockFocus()
+
+    /** Manual focus distance in diopters; negative reverts to continuous AF. Not wired to any UI yet (Stage 2). */
+    fun setFocusDistance(distance: Float)
 }
