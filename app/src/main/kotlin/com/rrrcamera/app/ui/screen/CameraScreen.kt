@@ -1,6 +1,7 @@
 package com.rrrcamera.app.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -113,6 +114,7 @@ fun CameraScreen(
     val isManualFocus by cameraViewModel.isManualFocus.collectAsStateWithLifecycle()
     val focusDistance by cameraViewModel.focusDistance.collectAsStateWithLifecycle()
     val isCameraReady by cameraViewModel.isCameraReady.collectAsStateWithLifecycle()
+    val cameraOpenFailed by cameraViewModel.cameraOpenFailed.collectAsStateWithLifecycle()
 
     val lastMedia = remember(lastCapturedPhoto, lastRecordedVideo) {
         val photo = lastCapturedPhoto
@@ -231,6 +233,8 @@ fun CameraScreen(
                     focusDistance = focusDistance,
                     isExposureSliderOpen = isExposureSliderOpen,
                     isCameraReady = isCameraReady,
+                    cameraOpenFailed = cameraOpenFailed,
+                    onRetryCamera = cameraViewModel::retryCamera,
                     focusTapOffset = focusTapOffset,
                     lockedFocusOffset = lockedFocusOffset,
                     onFocusRingFinished = { focusTapOffset = null },
@@ -381,6 +385,8 @@ fun CameraScreen(
                 focusDistance = focusDistance,
                 isExposureSliderOpen = isExposureSliderOpen,
                 isCameraReady = isCameraReady,
+                cameraOpenFailed = cameraOpenFailed,
+                onRetryCamera = cameraViewModel::retryCamera,
                 focusTapOffset = focusTapOffset,
                 lockedFocusOffset = lockedFocusOffset,
                 onFocusRingFinished = { focusTapOffset = null },
@@ -480,6 +486,8 @@ private fun BoxScope.ViewfinderOverlayContent(
     focusDistance: Float,
     isExposureSliderOpen: Boolean,
     isCameraReady: Boolean,
+    cameraOpenFailed: Boolean,
+    onRetryCamera: () -> Unit,
     focusTapOffset: Offset?,
     lockedFocusOffset: Offset?,
     onFocusRingFinished: () -> Unit,
@@ -560,7 +568,21 @@ private fun BoxScope.ViewfinderOverlayContent(
     }
 
     if (!isCameraReady) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .then(if (cameraOpenFailed) Modifier.clickable(onClick = onRetryCamera) else Modifier),
+            contentAlignment = Alignment.Center
+        ) {
+            if (cameraOpenFailed) {
+                Text(
+                    text = "Camera unavailable — tap to retry",
+                    color = Color.White,
+                    fontSize = 15.sp
+                )
+            }
+        }
     }
 }
 

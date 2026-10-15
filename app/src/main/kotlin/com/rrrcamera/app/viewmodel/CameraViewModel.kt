@@ -249,27 +249,49 @@ class CameraViewModel(
     // (re)open is in flight (initial open, lens flip, or a zoom crossing
     // into a different physical lens), true once frames are flowing again.
     // Matches the reference app's CameraState.initializing/ready distinction.
-    private val _isCameraReady = MutableStateFlow(false)
-    val isCameraReady: StateFlow<Boolean> = _isCameraReady.asStateFlow()
+    // Only the latest open may set ready/failed — see CameraOpenTracker.
+    private val openTracker = CameraOpenTracker()
+    private val _cameraOpenState = MutableStateFlow(CameraOpenState.OPENING)
+    val isCameraReady: StateFlow<Boolean> = _cameraOpenState
+        .map { it == CameraOpenState.READY }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val cameraOpenFailed: StateFlow<Boolean> = _cameraOpenState
+        .map { it == CameraOpenState.FAILED }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    // Last startCamera arguments, so the "tap to retry" overlay can reopen
+    // without Viewfinder re-running its LaunchedEffect.
+    private var lastOpenArgs: Triple<SurfaceTexture, Int, Int>? = null
 
     fun startCamera(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
-        _isCameraReady.value = false
+        lastOpenArgs = Triple(surfaceTexture, previewWidth, previewHeight)
+        val generation = openTracker.begin()
+        _cameraOpenState.value = openTracker.state
         viewModelScope.launch {
             runCatching {
                 cameraRepository.bindPreview(surfaceTexture, previewWidth, previewHeight)
             }.onSuccess {
                 Log.d(TAG, "startCamera: opened ok, mode=${cameraRepository.config.value.mode}")
-                _isCameraReady.value = true
+                openTracker.succeeded(generation)
             }.onFailure { error ->
                 Log.e(TAG, "startCamera: failed to open camera", error)
+                openTracker.failed(generation)
             }
+            _cameraOpenState.value = openTracker.state
         }
+    }
+
+    fun retryCamera() {
+        val (texture, width, height) = lastOpenArgs ?: return
+        Log.d(TAG, "retryCamera")
+        startCamera(texture, width, height)
     }
 
     /** Closes the camera device — call on the app backgrounding. Raw Camera2 has no CameraX-style automatic lifecycle binding, so Viewfinder's own lifecycle observer calls this explicitly now. */
     fun pauseCamera() {
         cameraRepository.pauseCamera()
-        _isCameraReady.value = false
+        openTracker.invalidate()
+        _cameraOpenState.value = openTracker.state
     }
 
     fun flipCamera() {
