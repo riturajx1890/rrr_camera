@@ -206,6 +206,11 @@ fun CameraScreen(
     }
 
     if (config.mode == CaptureMode.VIDEO) {
+        // Height of the bottom panel (zoom bar, mode bar, shutter row) — the
+        // exposure/focus toggles sit just above it instead of underneath the
+        // gallery thumbnail and flip button.
+        val videoDensity = LocalDensity.current
+        var videoPanelHeight by remember { mutableStateOf(0.dp) }
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -243,7 +248,8 @@ fun CameraScreen(
                     onExposureChange = cameraViewModel::setExposureCompensation,
                     onManualFocusChange = cameraViewModel::setFocusDistance,
                     onDisableManualFocus = cameraViewModel::disableManualFocus,
-                    showZoomBar = false
+                    showZoomBar = false,
+                    bottomInset = videoPanelHeight
                 )
 
                 if (isRecording) {
@@ -276,6 +282,7 @@ fun CameraScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .onSizeChanged { videoPanelHeight = with(videoDensity) { it.height.toDp() } }
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
@@ -499,7 +506,9 @@ private fun BoxScope.ViewfinderOverlayContent(
     showZoomBar: Boolean,
     zoomTicks: List<Float> = emptyList(),
     onZoomChanged: (Float) -> Unit = {},
-    topInset: Dp = 16.dp
+    topInset: Dp = 16.dp,
+    /** Height of whatever panel covers the bottom of this overlay (Video mode's controls) — the toggles are placed above it. */
+    bottomInset: Dp = 0.dp
 ) {
     ZoomLevelIndicator(zoomRatio = config.zoomRatio, modifier = Modifier.align(Alignment.Center))
 
@@ -556,14 +565,14 @@ private fun BoxScope.ViewfinderOverlayContent(
             isOpen = isExposureSliderOpen,
             onToggle = onToggleExposureSlider,
             onExposureChange = onExposureChange,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 28.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = bottomInset + 12.dp)
         )
         FocusControl(
             isManualFocus = isManualFocus,
             focusDistance = focusDistance,
             onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
             onManualFocusChange = onManualFocusChange,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 28.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottomInset + 12.dp)
         )
     }
 
