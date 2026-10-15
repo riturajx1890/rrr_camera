@@ -135,4 +135,4 @@ App only, nothing server-side. The risk is a regression on the device. Every ste
 
 ## Change log
 - 2026-10-15 — Plan created from the `/code-review` findings; Steps 1–4 done; waiting for approval.
-- 2026-10-15 — Approved ("proceed", recommendations taken). Baseline committed (`ca2adf9`). Steps 1.1–2.2 implemented, one commit each (`f7e9743` … `fae1a11`). New unit tests: PreviewTransformTest, ZoomMathTest, FocusUiStateTest, CameraOpenTrackerTest; full suite passes. Extra fix found while building 1.3: still captures now carry the preview's AE lock / AF lock / manual focus distance (they were silently dropped). Not pushed yet.
+- 2026-10-15 — Approved ("proceed", recommendations taken). Baseline committed (`ca2adf9`). Steps 1.1–2.2 implemented, one commit each (`f7e9743` … `fae1a11`). New unit tests: PreviewTransformTest, ZoomMathTest, FocusUiStateTest, CameraOpenTrackerTest; full suite passes. Extra fix found while building 1.3: still captures now carry the preview's AE lock / AF lock / manual focus distance (they were silently dropped). Pushed to origin/main (`b26413b`).
