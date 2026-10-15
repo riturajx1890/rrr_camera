@@ -1,0 +1,143 @@
+# Plan: design-review fixes (docs 01–04 + the code behind them)
+
+Started 2026-10-15. Follows [WORKING_WITH_CLAUDE.md](WORKING_WITH_CLAUDE.md). Source: the external
+design review of docs 01–03 (18 findings), plus a read-only check of today's code against each one.
+
+Status: **Phase 0 and Phase 1 coded, unit-tested and committed. Waiting on the Phase 1 device
+checks before ticking any Phase 1 box.** Phases 2–5 are not started (each needs the previous gate).
+
+---
+
+## Step 1 — 5W + H
+
+| | |
+|---|---|
+| **What** | The review found 18 gaps in the design docs. Checking the code showed most of them are also real bugs today: a shared ML interpreter used from two coroutines, no capture timeout, recordings lost on backgrounding, heavy work on Main, intermediate frames in the public gallery, super-res lowering resolution, and photo saving broken on API 24–28 |
+| **Why** | Lost or corrupt photos/videos, stuck shutter, ANRs, native crashes |
+| **Where** | `camera/CameraEngine`, `camera/VideoRecorder`, `ml/*`, `domain/usecase/Capture*`, `data/repository/*`, `viewmodel/*`, `ui/screen/CameraScreen`, `ui/component/shared/Viewfinder`, `docs/design/03` |
+| **When** | Now. Phase 1 before any redesign work |
+| **Who** | All users. Owner signs off each phase after its device checks |
+| **How (done)** | Each phase's exit gate below is met, with unit tests for the logic and the device checklist for anything that needs the real HAL |
+
+## Step 2 — Evidence (read-only)
+
+Each finding against today's code. "Design" = only a doc problem; "Code" = also a bug today.
+
+| # | Finding | Status in code (before this plan) | Fixed in |
+|---|---|---|---|
+| F1 | Resource ownership undefined | Code: Activity-scoped graph, jobs on `viewModelScope`, interpreters never closed | P1 (models), P2 (container) |
+| F2 | Stale transition during Draining | Design only (no state machine yet) | P3 |
+| F3 | Timeout ≠ Camera2 cancellation | Code: no timeout at all; `captureSingleFrame` can wait forever; ImageReader listener swapped per shot | P1 (per-frame), P4 (bursts) |
+| F4 | `SessionKey` incomplete | Code: reopen on `jpegQuality`; TextureView frees the surface while the session may still use it | P1 (keys, surface), P2 (`SessionConfig`) |
+| F5 | HDR burst vs AE convergence | Code: ±4 index steps (not EV), fixed 400 ms, one-sided clamping near the EV limit | P1 (EV steps, symmetric), P4 (two algorithms) |
+| F6 | Video publication API 26–28 | Code: API ≤ 28 copies straight into public DCIM; orphan pending row on API 29+ failure | P1 |
+| F7 | ML engines not synchronised | Code: **live race** — scene detection and the next Portrait shot share one `SegmentationEngine` interpreter | P1 |
+| F8 | Night memory budget | Code: N full-res bitmaps decoded at once, then N `IntArray`s | P1 (streamed decode), P5 (tiled + budget) |
+| F9 | Queue ≠ memory limit | Code: no queue, but full-res scene-detect decode overlaps the next shot | P1 (proxy decode), P5 (permits) |
+| F10 | Tiled Night quality contract | Design only | P5 |
+| F11 | SuperRes gate heuristic | Code: output is 1600×1200 at any digital zoom > 1.05× (lower than the crop) | P1 (gate ≥ 2.5×), P5 (benchmark) |
+| F12 | Passthrough orientation / EXIF | Code: orientation correct; all HAL EXIF dropped | P4 |
+| F13 | Draining + recording finalise | Code: `close()` never stops `MediaRecorder`; UI stuck in Recording | P1 |
+| F14 | Dispatchers ≠ ordering | Code: close + `join()` on Main, setters race the camera thread, NightMerge/Bokeh/video copy on Main | P1 |
+| F15 | Process death vs in-memory jobs | Code: orphan bracket/burst rows left in the gallery, never swept | P1 |
+| F16 | AppContainer shutdown policy | Code: no container | P2 |
+| F17 | Perf targets need boundaries | Design only (doc 01 §1 already fixed) | P5 |
+| F18 | One-off UI events lost | Code: failures only logged; the user sees nothing | P1 (durable error state) |
+| X1 | *(not in review)* Photo save on API 24–28 | Code: `RELATIVE_PATH` (API 29 column) always set; `WRITE_EXTERNAL_STORAGE` never requested | P1 |
+| X2 | *(not in review)* Mode bar / gallery active mid-burst or mid-recording | Code | P1 |
+| X3 | *(not in review)* Doc 03 never updated to rev 2; docs 01/02/04 cite sections that don't exist | Docs | P0 |
+
+## Step 3 — Plan
+
+### Phase 0 — Docs agree with each other
+**Exit gate:** doc 03 is rev 2, every section the other docs cite exists, and this plan is committed.
+
+- [x] **0.1** Doc 03 rev 2: acquisition protocol (§3.2.3), two HDR algorithms (§3.2.2), passthrough orientation (§3.2.4), whole-process memory model + tiled-merge contract + SuperRes gate (§3.3), EXIF write path (§3.4), memory permits (§3.5), video per API level + `RecordingResult` (§3.6).
+- [x] **0.2** This plan file.
+  Sign-off: Claude / 2026-10-15 / docs only. Owner: ____
+
+### Phase 1 — Safety fixes in today's code (no redesign)
+**Exit gate:** all unit tests pass, and every Phase 1 device check below passes on the vivo phone.
+
+- [ ] **1.1 Serialise each ML model (F7, F1).** New `ModelHost`: one mutex per model, lazy load on first lease, failed loads not cached, `evict()` waits for the lease in progress. Every engine runs inference through it. Native threads per tier (HIGH 4, MID/LOW 2).
+  *Tests:* `ModelHostTest` — leases never overlap, evict waits, reload after evict, failed load retried.
+- [ ] **1.2 Camera thread confinement (F14, L6, L7).** One long-lived camera `HandlerThread` per engine; every engine call runs on it (`withContext(cameraDispatcher)` / `post`). No `join()` and no `CameraDevice.close()` on Main. JPEG decode moves off the camera thread. Lifecycle calls (open, close, record start/stop, still capture) are serialised by one mutex, so a close can't interleave with an open or a frame.
+- [ ] **1.3 Capture timeout + race-safe frame matching (F3, P8).** One permanent ImageReader listener per session closes every `Image` straight away. A pure `FrameMatcher` pairs frames with requests by sensor timestamp and job id; a timed-out job is cancelled, so its late frame is dropped. Timeout 4 s per frame → failure, shutter released.
+  *Tests:* `FrameMatcherTest` — late frame from a cancelled job never reaches the next one, image-before-start ordering, bounded buffer.
+- [ ] **1.4 Recording is finalised before close (F13, L2, L4).** `pauseCamera()` / dispose / `onDisconnected` stop and save the recording first, then close. `MediaRecorder.stop()` and the file copy run on IO. Recording state lives in the engine; `VideoViewModel` reads it, so it can't stay stuck on Recording. A forced stop still publishes the clip.
+- [ ] **1.5 Safe publication on every API level (F6, X1, F15, P4).** Photos and videos are written *pending* and published only when complete: API 29+ `IS_PENDING` rows; API 24–28 a temp file in app cache, then moved into `DCIM/Camera` via a `.tmp` name + rename + MediaStore insert. HDR brackets, Night frames and AutoHDR's trial shot stay pending and are discarded, never shown. Any failure deletes the pending item. Startup sweep removes our leftover pending rows and temp files. `WRITE_EXTERNAL_STORAGE` requested at runtime on API ≤ 28.
+- [ ] **1.6 Heavy work off Main (F14, P1, P9).** `NightMerge`, `BokehBlur`, `SkinToneCorrection` run on `Default`. AutoHDR proxy and scene detection decode with `inSampleSize`. Night decodes one frame at a time into its pixel array (peak no longer holds N bitmaps). LOW tier caps Night at 4 frames.
+  *Tests:* `sampleSizeFor` cases.
+- [ ] **1.7 HDR brackets in EV, clamped symmetrically (F5 part).** ±2 EV converted with the device's step, shrunk evenly so both brackets fit the range.
+  *Tests:* `HdrBracketTest` — 1/2, 1/3, 1/6 steps; base near either limit; tiny range.
+- [ ] **1.8 SuperRes never lowers resolution (F11 part, P10).** Runs only at ≥ 2.5× pure digital zoom.
+  *Tests:* gate thresholds.
+- [ ] **1.9 UI gating + reopen keys (X2, F4 part, L1).** Flip, mode bar and gallery are disabled while capturing or recording (both layouts). Viewfinder no longer reopens on `jpegQuality` / video quality, and on video fps/stabilisation only in Video mode. The SurfaceTexture is released only after the camera has closed (`onSurfaceTextureDestroyed` returns `false`).
+- [ ] **1.10 Failures reach the user (F18, A7).** Capture/record failures set a durable `captureError` state, shown until dismissed, so a failure isn't lost if no one was listening.
+  Sign-off: ____ / ____ / ____
+
+### Phase 2 — One graph, one session model (doc 01 §6 steps 2–4)
+**Exit gate:** dark-mode toggle with the camera open → one engine (identity hash in logcat); cold start logs exactly one `open(`; trim during Portrait inference → no crash.
+
+- [ ] 2.1 `AppContainer` in `RRRCameraApplication` with the lifecycle in doc 04 §5; `onTrimMemory` → `ModelHost.evict()` for models no queued job needs.
+- [ ] 2.2 Split `CameraConfig` → `CameraIntent` / `SessionConfig` / `SessionInfo` + `SurfaceToken`. Settings one-direction.
+- [ ] 2.3 `CameraDevicePort` interface + `FakeCameraDevice` that can delay, reorder and duplicate callbacks.
+
+### Phase 3 — Session controller (doc 02)
+**Exit gate:** doc 02 §5 JVM race cases 1–7 pass; device checks 02 §5.1–6 pass.
+
+- [ ] 3.1 `reduce` + `reconcile` with the desired/actual invariant, absorbing `CameraOpenTracker` and its tests.
+- [ ] 3.2 App-scoped controller replaces the Viewfinder effect, `resumeTrigger`, `sessionGeneration`.
+- [ ] 3.3 Error policy + `AvailabilityCallback` (L5); `ON_STOP` visibility (L9); `Interrupted` UI.
+
+### Phase 4 — Capture coordinator + acquisition (doc 03 §3.1–3.2, §3.4)
+**Exit gate:** doc 03 §5 coordinator tests pass; passthrough photo keeps HAL EXIF on device; no `RRR_HDR_*`/`RRR_NIGHT_*` row ever visible during a burst.
+
+- [ ] 4.1 `CaptureRecipe` + app-scoped `CaptureCoordinator`, durable `jobs` state (doc 01 §4.4).
+- [ ] 4.2 In-memory frames (no MediaStore round trip), acquisition lease + `AcquisitionQuiescent`, burst abort protocol (doc 03 §3.2.3).
+- [ ] 4.3 HAL JPEG passthrough + EXIF copy on the processed path (doc 03 §3.2.4, §3.4).
+- [ ] 4.4 Two HDR algorithms: manual-sensor burst and AE-compensation sequential (doc 03 §3.2.2). Flash precapture sequence.
+
+### Phase 5 — Resource-aware processing + measurement (doc 03 §3.3, §3.5; doc 01 §1)
+**Exit gate:** doc 04 §6 matrix rows Memory, ML lifecycle, Image quality, Performance pass on the vivo phone + one LOW device.
+
+- [ ] 5.1 Weighted memory permits per recipe (doc 03 §3.5).
+- [ ] 5.2 Tiled Night merge, validated against full-frame on synthetic + real captures before it replaces the current merge.
+- [ ] 5.3 SuperRes on the native-resolution crop, benchmarked against Lanczos; gate stays configurable.
+- [ ] 5.4 Macrobenchmark + trace markers for the doc 01 §1 goals (p50/p90 per tier).
+
+### Production risks (Phase 1)
+- The camera engine's threading changes touch every camera call. Risk: a deadlock or a call that silently does nothing. Mitigation: one mutex only for lifecycle calls (never taken inside a camera callback), controls posted to the handler, device checks below.
+- Pending-then-publish changes when a photo appears in the gallery (only once complete). Risk: a bug leaves photos pending (invisible). Mitigation: every path publishes or deletes in `finally`; startup sweep; device check 7.
+- API 24–28 path can't be checked on the vivo phone (it's newer). Needs an API 28 emulator (device check 8).
+
+### Rollback
+Each step is its own commit on `main`. Revert the step's commit (`git revert <sha>`), rebuild, reinstall. No data migrations; the startup sweep only deletes pending rows / temp files this app created.
+
+## Step 4 — What am I missing?
+- `GalleryScreen` reads the same MediaStore rows — pending rows are excluded by MediaStore by default, so nothing to change there.
+- The thumbnail spinner uses `isCapturing`; unchanged.
+- `CameraOpenTracker` stays until Phase 3.
+- EXIF loss (F12) is left for Phase 4 on purpose: it needs the passthrough path to fix properly.
+
+## Device test checklist (Phase 1 gate — vivo phone, back + front)
+
+1. Night 6-frame burst, then Portrait straight after, 5× in a row → no crash (F7).
+2. Start recording → home → return: clip is in the gallery, UI is not on "recording". Repeat with home pressed right after tapping stop.
+3. Start recording → open the stock camera app in split screen (forces `onDisconnected`) → clip saved, overlay shows "tap to retry", retry works.
+4. During a Night burst: flip, mode bar and gallery are greyed out.
+5. Flip 10× quickly; pinch across lens boundaries quickly → no crash, ends on the last lens.
+6. Change JPEG quality in settings → no reopen (no black flash, one `open(` in logcat only at start).
+7. While a Night burst is processing, watch Google Photos / Files in split screen → no `RRR_NIGHT_*` or `RRR_HDR_*` frames ever appear; one final photo does.
+8. API 28 emulator: take a photo, an HDR shot and a 5 s video → all three appear in the gallery; no `.tmp` files left in `DCIM/Camera`.
+9. Record 60 s of 4K → stop → UI stays responsive (no frozen frame > 100 ms in a Perfetto trace).
+10. Zoom to 2× (pure digital) → photo keeps full resolution; zoom to 3× → super-res output (MID/HIGH).
+11. HDR with EV slider at +3 → three different exposures saved (check by eye / histogram).
+12. Cover the lens + Night + kill the app mid-processing (adb `am kill`) → relaunch → no leftover `RRR_` pending files.
+
+## Loose ends (not in this plan)
+- `CameraEngine.decodeUprightJpeg` decodes 16 MP for every frame; goes away with passthrough (Phase 4).
+- Flash ON/AUTO still has no precapture sequence (Phase 4.4).
+
+## Change log
+- 2026-10-15 — Plan written. Phase 0 done (doc 03 rev 2). Phase 1 steps 1.1–1.10 coded with unit tests; device checks pending.
