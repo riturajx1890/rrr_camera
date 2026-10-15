@@ -34,8 +34,8 @@ interface CameraRepository {
     fun setZoomRatio(ratio: Float)
     fun focusAt(x: Float, y: Float)
 
-    /** Long-press AE/AF lock — real hardware lock, not simulated. Not wired to any UI yet (lands with the Stage 2 UI pass). */
-    fun lockFocusAt(x: Float, y: Float)
+    /** Long-press AE/AF lock — real hardware lock, not simulated. Returns false if nothing was locked (fixed-focus camera, no open session, request failed). */
+    fun lockFocusAt(x: Float, y: Float): Boolean
     fun unlockFocus()
 
     /** Manual focus distance in diopters; negative reverts to continuous AF. Not wired to any UI yet (Stage 2). */

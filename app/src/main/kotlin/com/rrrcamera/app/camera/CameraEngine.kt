@@ -13,6 +13,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.media.ImageReader
 import android.os.Build
@@ -33,6 +35,7 @@ private const val MAX_JPEG_PIXELS = 16_000_000L
 private const val DEFAULT_PREVIEW_WIDTH = 1440
 private const val DEFAULT_PREVIEW_HEIGHT = 1080
 private const val MAX_ZOOM_RATIO = 10f
+private const val AE_LOCK_FALLBACK_MS = 1500L
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -102,6 +105,11 @@ class CameraEngine(private val context: Context) {
     // captured generation against the current one and self-closes instead of
     // touching shared state if it's stale.
     private val openGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
+    // Identifies the current pending AE lock (see lockFocusAt). Bumped by
+    // anything that should cancel it — unlock, a new tap, manual focus,
+    // close — so a late AF-locked callback can't re-lock exposure after.
+    private val aeLockToken = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * Opens [cameraId] and starts the preview session on [surfaceTexture].
@@ -336,6 +344,7 @@ class CameraEngine(private val context: Context) {
 
         clearAfRevert()
         try {
+            releaseAeLock(builder)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
@@ -361,26 +370,74 @@ class CameraEngine(private val context: Context) {
         }
     }
 
-    /** Long-press AE/AF lock — same region logic as [focusAt] but never auto-reverts; see [unlockFocus]. */
-    fun lockFocusAt(tapX: Float, tapY: Float) {
-        if (maxAfRegions == 0) return
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
-        val focusRect = meteringRectFor(tapX, tapY) ?: return
+    /**
+     * Long-press AE/AF lock — same region logic as [focusAt] but never
+     * auto-reverts; see [unlockFocus]. AF locks via the one-shot trigger;
+     * AE is locked (CONTROL_AE_LOCK) once AF settles, so exposure is metered
+     * on the new point first instead of freezing the old exposure.
+     *
+     * Returns false when nothing could be locked (fixed-focus camera, no open
+     * session, or the request failed), so the UI never shows a lock that
+     * didn't happen.
+     */
+    fun lockFocusAt(tapX: Float, tapY: Float): Boolean {
+        if (maxAfRegions == 0) return false
+        val session = captureSession ?: return false
+        val builder = previewRequestBuilder ?: return false
+        val focusRect = meteringRectFor(tapX, tapY) ?: return false
 
         clearAfRevert()
-        try {
+        return try {
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
             session.capture(builder.build(), null, backgroundHandler)
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            val token = aeLockToken.incrementAndGet()
+            session.setRepeatingRequest(
+                builder.build(),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                        val afState = result.get(CaptureResult.CONTROL_AF_STATE)
+                        if (afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                            afState == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+                        ) {
+                            applyPendingAeLock(token)
+                        }
+                    }
+                },
+                backgroundHandler
+            )
+            // Some HALs never report a locked AF state — lock AE anyway after
+            // a bounded wait rather than leaving exposure free-running.
+            backgroundHandler?.postDelayed({ applyPendingAeLock(token) }, AE_LOCK_FALLBACK_MS)
+            true
         } catch (e: Exception) {
             Log.e(TAG, "lockFocusAt: ${e.message}")
+            false
         }
+    }
+
+    /** Sets CONTROL_AE_LOCK if [token] is still the current lock request (not cancelled by unlock/tap/close since). */
+    private fun applyPendingAeLock(token: Int) {
+        if (!aeLockToken.compareAndSet(token, token + 1)) return
+        val session = captureSession ?: return
+        val builder = previewRequestBuilder ?: return
+        try {
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+        } catch (e: Exception) {
+            Log.e(TAG, "applyPendingAeLock: ${e.message}")
+        }
+    }
+
+    /** Cancels any pending AE lock and releases a held one on [builder]. */
+    private fun releaseAeLock(builder: CaptureRequest.Builder) {
+        aeLockToken.incrementAndGet()
+        builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
     }
 
     fun unlockFocus() {
@@ -388,6 +445,7 @@ class CameraEngine(private val context: Context) {
         val builder = previewRequestBuilder ?: return
         clearAfRevert()
         try {
+            releaseAeLock(builder)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
             session.capture(builder.build(), null, backgroundHandler)
@@ -406,6 +464,7 @@ class CameraEngine(private val context: Context) {
         val session = captureSession ?: return
         val builder = previewRequestBuilder ?: return
         try {
+            releaseAeLock(builder)
             if (distance < 0f) {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
@@ -513,6 +572,7 @@ class CameraEngine(private val context: Context) {
                 IspTuning.applyToCapture(it, flashMode, isFrontCamera, supportsVendorAwb, jpegQuality)
                 it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
                 it.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+                carryFocusAndExposureLock(it)
                 // Still capture is a fresh request (createCaptureRequest
                 // doesn't inherit the repeating preview request's state), so
                 // zoom must be reapplied explicitly here — otherwise the
@@ -544,6 +604,30 @@ class CameraEngine(private val context: Context) {
 
         continuation.invokeOnCancellation {
             runCatching { reader.setOnImageAvailableListener(null, backgroundHandler) }
+        }
+    }
+
+    /**
+     * A still capture is a fresh request, so without this an AE/AF lock or
+     * manual focus distance set on the preview would be silently dropped for
+     * the saved photo (IspTuning.applyToCapture sets continuous AF). Copies
+     * the preview's lock/focus state over only when one is actually active.
+     */
+    private fun carryFocusAndExposureLock(capture: CaptureRequest.Builder) {
+        val preview = previewRequestBuilder ?: return
+        if (preview.get(CaptureRequest.CONTROL_AE_LOCK) == true) {
+            capture.set(CaptureRequest.CONTROL_AE_LOCK, true)
+            capture.set(CaptureRequest.CONTROL_AE_REGIONS, preview.get(CaptureRequest.CONTROL_AE_REGIONS))
+        }
+        when (preview.get(CaptureRequest.CONTROL_AF_MODE)) {
+            CaptureRequest.CONTROL_AF_MODE_AUTO -> {
+                capture.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                capture.set(CaptureRequest.CONTROL_AF_REGIONS, preview.get(CaptureRequest.CONTROL_AF_REGIONS))
+            }
+            CaptureRequest.CONTROL_AF_MODE_OFF -> {
+                capture.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                capture.set(CaptureRequest.LENS_FOCUS_DISTANCE, preview.get(CaptureRequest.LENS_FOCUS_DISTANCE))
+            }
         }
     }
 
@@ -697,6 +781,7 @@ class CameraEngine(private val context: Context) {
         // cameraDevice/captureSession after this function returns them to
         // null, undoing the close.
         openGeneration.incrementAndGet()
+        aeLockToken.incrementAndGet()
         clearAfRevert()
         try {
             captureSession?.close(); captureSession = null

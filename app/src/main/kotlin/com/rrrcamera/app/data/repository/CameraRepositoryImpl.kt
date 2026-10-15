@@ -188,9 +188,8 @@ class CameraRepositoryImpl(
         cameraEngine.focusAt(x, y)
     }
 
-    override fun lockFocusAt(x: Float, y: Float) {
+    override fun lockFocusAt(x: Float, y: Float): Boolean =
         cameraEngine.lockFocusAt(x, y)
-    }
 
     override fun unlockFocus() {
         cameraEngine.unlockFocus()

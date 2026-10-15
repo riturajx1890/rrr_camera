@@ -329,8 +329,7 @@ class CameraViewModel(
     /** Long-press AE/AF lock — real hardware lock (CameraEngine.lockFocusAt), not simulated. Exact on-screen ring position is Viewfinder's own Compose-local state, same pattern as the plain tap-focus ring. */
     fun lockFocusAt(x: Float, y: Float) {
         Log.d(TAG, "lockFocusAt")
-        cameraRepository.lockFocusAt(x, y)
-        _isFocusLocked.value = true
+        _isFocusLocked.value = cameraRepository.lockFocusAt(x, y)
     }
 
     fun unlockFocus() {
