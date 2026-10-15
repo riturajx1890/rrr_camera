@@ -32,6 +32,13 @@ interface CameraRepository {
     fun setJpegQuality(value: Int)
     fun setExposureCompensation(value: Int)
     fun setZoomRatio(ratio: Float)
+    /**
+     * Bumped whenever the capture session is torn down or rebuilt (open,
+     * pause, video start/stop). A new session starts in continuous AF with
+     * AE free, so any lock / manual-focus UI must reset when this changes.
+     */
+    val sessionGeneration: StateFlow<Int>
+
     fun focusAt(x: Float, y: Float)
 
     /** Long-press AE/AF lock — real hardware lock, not simulated. Returns false if nothing was locked (fixed-focus camera, no open session, request failed). */

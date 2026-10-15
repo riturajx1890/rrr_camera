@@ -30,7 +30,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "CameraViewModel"
@@ -178,6 +180,8 @@ class CameraViewModel(
             // working version rather than half-integrating that. AUTO
             // (CaptureAutoHdrUseCase) still applies the filter on its
             // fallback plain-shot path since that one IS capturePhotoUseCase.
+            // HDR brackets via exposure compensation, which a locked AE ignores (all frames would come out identical).
+            if (hdrMode != HdrMode.OFF) releaseLockForExposureChange()
             val result = when (hdrMode) {
                 HdrMode.OFF -> capturePhotoUseCase(filter)
                 HdrMode.ON -> captureHdrUseCase()
@@ -311,6 +315,7 @@ class CameraViewModel(
 
     fun setExposureCompensation(value: Int) {
         Log.d(TAG, "setExposureCompensation: $value")
+        releaseLockForExposureChange()
         cameraRepository.setExposureCompensation(value)
     }
 
@@ -318,41 +323,61 @@ class CameraViewModel(
         cameraRepository.setZoomRatio(ratio)
     }
 
+    // Lock badge/ring and manual-focus slider state — see FocusUiState for
+    // the transitions. Reset whenever the repository rebuilds the session
+    // (init block below), since a new session never keeps a lock or manual
+    // focus.
+    private val focusState = MutableStateFlow(FocusUiState())
+    val isFocusLocked: StateFlow<Boolean> = focusState.mapState { it.isLocked }
+    val isManualFocus: StateFlow<Boolean> = focusState.mapState { it.isManual }
+    val focusDistance: StateFlow<Float> = focusState.mapState { it.distance }
+
+    init {
+        viewModelScope.launch {
+            cameraRepository.sessionGeneration.collect {
+                focusState.update { it.onSessionRebuilt() }
+            }
+        }
+    }
+
+    /** Tap-to-focus. Also ends manual focus or a lock — the engine switches to one-shot AF either way. */
     fun focusAt(x: Float, y: Float) {
         Log.d(TAG, "focusAt")
         cameraRepository.focusAt(x, y)
+        focusState.update { it.onTapFocus() }
     }
 
-    private val _isFocusLocked = MutableStateFlow(false)
-    val isFocusLocked: StateFlow<Boolean> = _isFocusLocked.asStateFlow()
-
-    /** Long-press AE/AF lock — real hardware lock (CameraEngine.lockFocusAt), not simulated. Exact on-screen ring position is Viewfinder's own Compose-local state, same pattern as the plain tap-focus ring. */
+    /** Long-press AE/AF lock — real hardware lock (CameraEngine.lockFocusAt), not simulated. Only shown when the engine confirms it. Exact on-screen ring position is Viewfinder's own Compose-local state, same pattern as the plain tap-focus ring. */
     fun lockFocusAt(x: Float, y: Float) {
         Log.d(TAG, "lockFocusAt")
-        _isFocusLocked.value = cameraRepository.lockFocusAt(x, y)
+        val locked = cameraRepository.lockFocusAt(x, y)
+        focusState.update { it.onLockResult(locked) }
     }
 
     fun unlockFocus() {
         Log.d(TAG, "unlockFocus")
         cameraRepository.unlockFocus()
-        _isFocusLocked.value = false
+        focusState.update { it.onUnlock() }
     }
-
-    private val _isManualFocus = MutableStateFlow(false)
-    val isManualFocus: StateFlow<Boolean> = _isManualFocus.asStateFlow()
-
-    private val _focusDistance = MutableStateFlow(0f)
-    val focusDistance: StateFlow<Float> = _focusDistance.asStateFlow()
 
     /** Manual focus distance in diopters (0 = infinity, higher = closer/macro) — real hardware control (CameraEngine.setFocusDistance). */
     fun setFocusDistance(distance: Float) {
         cameraRepository.setFocusDistance(distance)
-        _isManualFocus.value = true
-        _focusDistance.value = distance.coerceAtLeast(0f)
+        focusState.update { it.onManualFocus(distance) }
     }
 
     fun disableManualFocus() {
         cameraRepository.setFocusDistance(-1f)
-        _isManualFocus.value = false
+        focusState.update { it.onManualFocusOff() }
     }
+
+    /** Releases an AE/AF lock before anything that changes exposure — a locked AE ignores exposure compensation. */
+    private fun releaseLockForExposureChange() {
+        if (!focusState.value.isLocked) return
+        cameraRepository.unlockFocus()
+        focusState.update { it.onExposureChange() }
+    }
+
+    private fun <T> StateFlow<FocusUiState>.mapState(select: (FocusUiState) -> T): StateFlow<T> =
+        map(select).stateIn(viewModelScope, SharingStarted.Eagerly, select(value))
 }

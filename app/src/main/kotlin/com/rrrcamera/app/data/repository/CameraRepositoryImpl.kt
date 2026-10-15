@@ -36,6 +36,9 @@ class CameraRepositoryImpl(
     // (the lens we WANT open) during a lens-crossing reopen.
     private var openedCameraId: String? = null
 
+    private val _sessionGeneration = MutableStateFlow(0)
+    override val sessionGeneration: StateFlow<Int> = _sessionGeneration.asStateFlow()
+
     override suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
         // Seed activeCameraId from the current zoomRatio BEFORE the very
         // first open (rather than leaving it null until the user first
@@ -51,6 +54,9 @@ class CameraRepositoryImpl(
         }
 
         val cameraId = resolveCameraId()
+        // open() closes the current session first — nothing is open until it returns.
+        openedCameraId = null
+        _sessionGeneration.update { it + 1 }
         val info = cameraEngine.open(
             cameraId = cameraId,
             mode = _config.value.mode,
@@ -100,6 +106,7 @@ class CameraRepositoryImpl(
     override fun pauseCamera() {
         cameraEngine.close()
         openedCameraId = null
+        _sessionGeneration.update { it + 1 }
     }
 
     override suspend fun capturePhoto(displayName: String): Result<Uri> = runCatching {
@@ -107,7 +114,10 @@ class CameraRepositoryImpl(
         galleryRepository.writeNewPhoto(displayName, bitmap, _config.value.jpegQuality)
     }
 
+    // Both video calls rebuild the capture session (TEMPLATE_RECORD and back),
+    // dropping any AE/AF lock or manual focus — hence the generation bumps.
     override suspend fun startVideoRecording(): Result<Unit> = runCatching {
+        _sessionGeneration.update { it + 1 }
         val (width, height) = _config.value.videoQuality.toDimensions()
         cameraEngine.startVideoRecording(
             width = width,
@@ -120,6 +130,7 @@ class CameraRepositoryImpl(
     }
 
     override suspend fun stopVideoRecording(): Result<Uri?> = runCatching {
+        _sessionGeneration.update { it + 1 }
         cameraEngine.stopVideoRecording(_config.value.mode, _config.value.videoFps, _config.value.stabilizationEnabled)
     }
 
