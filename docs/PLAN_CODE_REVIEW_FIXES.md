@@ -3,7 +3,7 @@
 Follows [WORKING_WITH_CLAUDE.md](WORKING_WITH_CLAUDE.md). Source: `/code-review` run on the
 uncommitted working tree, 2026-10-15 (10 findings).
 
-Status: **Steps 1–4 done, waiting for plan approval (Step 3 gate).** No code changed yet.
+Status: **All 7 steps coded, unit-tested and committed (2026-10-15). Waiting on device tests (Step 9) before ticking any box.** Decisions taken: option A for #6, sliders merged, SettingsScreen deleted, exposure change unlocks AE.
 
 ---
 
@@ -49,6 +49,13 @@ open failure shows a message instead of a black screen.
 - [ ] **Step 1.1 — Preview orientation (#1).** Remove the extra 180° rotation for sensor 270, so the 90 and 270 branches share one code path. Pull the "extra rotation" choice into a small pure function so it can be unit tested. Keep the mirror for now, and decide on it from the device check (see Missing #1).
   - Files: `Viewfinder.kt`
   - Tests: new `PreviewTransformTest` (0 for 90/270, 180 for 180, 0 for 0). Manual: flip to the front camera; preview must be upright and mirror-like (raise your right hand → it appears on the right).
+  - Code: commit `f7e9743`, unit tests pass. Device test: pending.
+  - Code: commit `2ddbeb1`, unit tests pass. Device test: pending.
+  - Code: commit `e3747ae`, unit tests pass. Device test: pending.
+  - Code: commit `a44ec60`, unit tests pass. Device test: pending.
+  - Code: commit `4af3972`, unit tests pass. Device test: pending.
+  - Code: commit `0464310`, unit tests pass. Device test: pending.
+  - Code: commit `fae1a11`, unit tests pass. Device test: pending.
   - Sign-off: ______ / ______ / ______
 
 - [ ] **Step 1.2 — Track the opened camera (#2, #8).** Add an `openedCameraId` to the repository, set only after `cameraEngine.open()` succeeds. `setZoomRatio` decides "crossing" against `openedCameraId`, and divides by the **opened** lens's ratio. `bindPreview` divides by the ratio of the lens it actually opened. Move the math into a pure helper (`relativeZoomFor(absolute, openedLensRatio)` plus a crossing check) for testing.
@@ -107,5 +114,25 @@ App only, nothing server-side. The risk is a regression on the device. Every ste
 
 ---
 
+## Device test checklist (Step 9 — vivo phone, then a second brand)
+
+1. **Front camera:** flip to the selfie camera. Preview upright; raise your right hand, it should appear on the right side of the screen (mirror-like). If it's on the left, the framework already mirrors and the app's `postScale(-1, 1)` in `computePreviewTransform` must be removed.
+2. **Zoom crossing:** drag the zoom bar slowly from 2.5x to 3.5x and back. No jump to ~1x, no flash of wrong framing. Take a photo at 2.9x and at 3.3x; framing matches the preview.
+3. **AE/AF lock:** long-press a subject → badge + ring. Pan to a bright window → brightness stays fixed. Take a photo → it's exposed/focused like the preview. Tap elsewhere → lock clears, normal focus ring.
+4. **Lock reset:** lock, then (a) flip camera, (b) zoom past 3x, (c) switch to Video, (d) background and return the app. Badge gone each time.
+5. **Manual focus:** open 'f', set macro, tap the viewfinder → slider closes and AF takes over. Open 'f' again → starts at the last distance.
+6. **Exposure while locked:** lock, then drag the sun slider → lock badge clears and brightness follows the slider. HDR ON with a lock → lock clears, HDR frames differ.
+7. **Open failure:** open another camera app in split screen (or the stock camera) and switch back → "Camera unavailable — tap to retry" instead of black; tap after closing the other app → preview returns.
+8. **Video layout:** in Video mode tap sun, 'f', gallery and flip — each does its own action; open sliders don't sit under the zoom/mode bars. Check gesture nav and 3-button nav.
+9. **Sliders after merge:** exposure moves in whole steps with a haptic tick; focus moves smoothly; reset buttons work.
+
+## Loose ends (not in this plan)
+
+- **Lint `MissingPermission` error** at `CameraEngine.openCamera` — present before these changes (verified on the baseline commit `ca2adf9`), so `lintDebug` fails. The call is inside `try/catch (Exception)`, so it doesn't crash, but lint wants an explicit permission check or `@SuppressLint` with a reason.
+- **No ViewModel / Camera2 test harness** (JUnit only). Engine behaviour above is covered by the manual checklist only.
+- **Small screens:** an open slider (≈310dp) above the measured Video panel may reach the top bar on very short phones — check during item 8.
+- **`docs/design/`** appeared during this work and was not created by Claude; left uncommitted.
+
 ## Change log
 - 2026-10-15 — Plan created from the `/code-review` findings; Steps 1–4 done; waiting for approval.
+- 2026-10-15 — Approved ("proceed", recommendations taken). Baseline committed (`ca2adf9`). Steps 1.1–2.2 implemented, one commit each (`f7e9743` … `fae1a11`). New unit tests: PreviewTransformTest, ZoomMathTest, FocusUiStateTest, CameraOpenTrackerTest; full suite passes. Extra fix found while building 1.3: still captures now carry the preview's AE lock / AF lock / manual focus distance (they were silently dropped). Not pushed yet.
