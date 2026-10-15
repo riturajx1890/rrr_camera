@@ -8,7 +8,6 @@ import androidx.navigation.compose.rememberNavController
 import com.rrrcamera.app.core.constants.AppRoutes
 import com.rrrcamera.app.ui.screen.CameraScreen
 import com.rrrcamera.app.ui.screen.GalleryScreen
-import com.rrrcamera.app.ui.screen.SettingsScreen
 import com.rrrcamera.app.viewmodel.CameraViewModel
 import com.rrrcamera.app.viewmodel.FilterViewModel
 import com.rrrcamera.app.viewmodel.GalleryViewModel
@@ -37,12 +36,6 @@ fun RRRNavHost(
                 filterViewModel = filterViewModel,
                 settingsViewModel = settingsViewModel,
                 onNavigateToGallery = { navController.navigate(AppRoutes.GALLERY) }
-            )
-        }
-        composable(AppRoutes.SETTINGS) {
-            SettingsScreen(
-                settingsViewModel = settingsViewModel,
-                onBack = { navController.popBackStack() }
             )
         }
         composable(AppRoutes.GALLERY) {

@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -613,25 +611,14 @@ private fun ExposureControl(
     onExposureChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (isOpen) {
-            if (exposureCompensation != 0) {
-                IconButton(
-                    onClick = { onExposureChange(0) },
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.RestartAlt,
-                        contentDescription = "Reset exposure",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-            }
+    ToggleWithSlider(
+        isOpen = isOpen,
+        showReset = exposureCompensation != 0,
+        resetDescription = "Reset exposure",
+        onReset = { onExposureChange(0) },
+        onToggle = onToggle,
+        modifier = modifier,
+        slider = { sliderModifier ->
             val step = exposureStep.takeIf { it > 0f } ?: (1f / 3f)
             val sliderMin = (EXPOSURE_UI_MIN_EV / step).roundToInt().coerceIn(exposureMin, exposureMax)
             val sliderMax = (EXPOSURE_UI_MAX_EV / step).roundToInt().coerceIn(exposureMin, exposureMax)
@@ -642,23 +629,17 @@ private fun ExposureControl(
                 labelMin = "$EXPOSURE_UI_MIN_EV",
                 labelMax = "+$EXPOSURE_UI_MAX_EV",
                 onValueChange = onExposureChange,
-                modifier = Modifier.padding(bottom = 16.dp)
+                modifier = sliderModifier
             )
-        }
-        IconButton(
-            onClick = onToggle,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (isOpen) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
-        ) {
+        },
+        toggleContent = {
             Icon(
                 imageVector = Icons.Filled.WbSunny,
                 contentDescription = "Exposure",
                 tint = if (isOpen) Color.Black else Color.White
             )
         }
-    }
+    )
 }
 
 /** "f" toggle + collapsible vertical manual-focus slider — reset sits just above the slider, only while it's open and off-default. */
@@ -670,11 +651,48 @@ private fun FocusControl(
     onManualFocusChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    ToggleWithSlider(
+        isOpen = isManualFocus,
+        showReset = focusDistance != DEFAULT_MANUAL_FOCUS_DISTANCE,
+        resetDescription = "Reset focus",
+        onReset = { onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+        onToggle = onToggle,
+        modifier = modifier,
+        slider = { sliderModifier ->
+            ManualFocusSlider(
+                distance = focusDistance,
+                onDistanceChange = onManualFocusChange,
+                modifier = sliderModifier
+            )
+        },
+        toggleContent = {
+            Text(
+                text = "f",
+                color = if (isManualFocus) Color.Black else Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        }
+    )
+}
+
+/** Shared layout for ExposureControl / FocusControl: round toggle at the bottom, and while open, the slider above it with a reset button on top (only when [showReset]). */
+@Composable
+private fun ToggleWithSlider(
+    isOpen: Boolean,
+    showReset: Boolean,
+    resetDescription: String,
+    onReset: () -> Unit,
+    onToggle: () -> Unit,
+    slider: @Composable (Modifier) -> Unit,
+    toggleContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (isManualFocus) {
-            if (focusDistance != DEFAULT_MANUAL_FOCUS_DISTANCE) {
+        if (isOpen) {
+            if (showReset) {
                 IconButton(
-                    onClick = { onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+                    onClick = onReset,
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
@@ -682,32 +700,23 @@ private fun FocusControl(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.RestartAlt,
-                        contentDescription = "Reset focus",
+                        contentDescription = resetDescription,
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
             }
-            ManualFocusSlider(
-                distance = focusDistance,
-                onDistanceChange = onManualFocusChange,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
+            slider(Modifier.padding(bottom = 16.dp))
         }
         IconButton(
             onClick = onToggle,
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(if (isManualFocus) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
+                .background(if (isOpen) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
         ) {
-            Text(
-                text = "f",
-                color = if (isManualFocus) Color.Black else Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
+            toggleContent()
         }
     }
 }
