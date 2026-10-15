@@ -35,8 +35,8 @@ fun RRRNavHost(
                 cameraViewModel = cameraViewModel,
                 videoViewModel = videoViewModel,
                 filterViewModel = filterViewModel,
-                onNavigateToGallery = { navController.navigate(AppRoutes.GALLERY) },
-                onNavigateToSettings = { navController.navigate(AppRoutes.SETTINGS) }
+                settingsViewModel = settingsViewModel,
+                onNavigateToGallery = { navController.navigate(AppRoutes.GALLERY) }
             )
         }
         composable(AppRoutes.SETTINGS) {

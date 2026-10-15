@@ -67,7 +67,17 @@ class CameraRepositoryImpl(
         val zoomMax = if (isFront) 1f else MAX_ZOOM_RATIO
         val availableRatios = if (isFront) listOf(1f) else backLenses.map { it.zoomRatio }.distinct().sorted()
         val clampedZoom = _config.value.zoomRatio.coerceIn(zoomMin, zoomMax)
-        cameraEngine.setZoomRatio(clampedZoom)
+        // Same relative-vs-absolute distinction as setZoomRatio below: a
+        // fresh open() resets the engine's CONTROL_ZOOM_RATIO, so it must be
+        // re-seeded here too, relative to whichever physical lens this
+        // bindPreview call actually opened (cameraId above) — sending the
+        // raw absolute clampedZoom (e.g. 3.0) here was the second place this
+        // bug lived, silently overwriting the fix in setZoomRatio the
+        // instant a lens-crossing reopen (e.g. tapping the tele lens's own
+        // tick) completed.
+        val activeLensForZoom = if (isFront) null else LensDetector.bestLensFor(clampedZoom, backLenses)
+        val activeLensRatioForOpen = activeLensForZoom?.zoomRatio ?: 1f
+        cameraEngine.setZoomRatio(clampedZoom / activeLensRatioForOpen)
 
         _config.update {
             it.copy(
@@ -79,7 +89,8 @@ class CameraRepositoryImpl(
                 previewBufferWidth = info.previewWidth,
                 previewBufferHeight = info.previewHeight,
                 exposureMin = info.exposureMin,
-                exposureMax = info.exposureMax
+                exposureMax = info.exposureMax,
+                exposureStep = info.exposureStep
             )
         }
     }
@@ -147,14 +158,36 @@ class CameraRepositoryImpl(
     // Picking a different physical lens as the ratio crosses into its range
     // (see LensDetector.bestLensFor) updates activeCameraId, which
     // Viewfinder's LaunchedEffect picks up to trigger a real reopen against
-    // that camera id — cameraEngine.setZoomRatio below is still called
-    // unconditionally too, for smooth continuous digital zoom feedback
-    // within whichever lens ends up open (including the common case where
-    // the best lens didn't change at all).
+    // that camera id.
     override fun setZoomRatio(ratio: Float) {
         val clamped = ratio.coerceIn(_config.value.zoomMinRatio, _config.value.zoomMaxRatio)
-        cameraEngine.setZoomRatio(clamped)
         val bestLens = if (_config.value.lens == Lens.FRONT) null else LensDetector.bestLensFor(clamped, DeviceCameraCache.backLenses)
+        val isLensCrossing = bestLens != null && bestLens.cameraId != _config.value.activeCameraId
+        if (!isLensCrossing) {
+            // CONTROL_ZOOM_RATIO is relative to whichever physical camera is
+            // actually open, not to the marketing/absolute ratio shown in the
+            // UI — each physical lens already delivers its own native field of
+            // view at CONTROL_ZOOM_RATIO=1.0 (e.g. the tele lens IS ~3x FoV at
+            // 1.0). Sending the absolute value (e.g. 3.0) straight through
+            // stacked a further 3x digital zoom on top of the tele lens's own
+            // 3x optical magnification once it became active, landing around
+            // 9x — dividing by the active lens's own zoomRatio here undoes
+            // that double-application. Applied unconditionally here too (not
+            // just on a lens crossing) for smooth continuous digital zoom
+            // feedback while dragging within whichever lens is already open.
+            //
+            // When bestLens IS a different lens than what's currently open
+            // (isLensCrossing), this call is skipped entirely — calling it
+            // here would land on the OLD, soon-to-be-closed session (the
+            // reopen triggered by the activeCameraId update below hasn't
+            // happened yet), flashing the wrong framing for a frame or two
+            // before the switch completes. bindPreview's own re-seeding
+            // during that reopen already applies the correct relative zoom
+            // to the newly-opened session, so there's nothing to do here in
+            // that case.
+            val activeLensRatio = bestLens?.zoomRatio ?: 1f
+            cameraEngine.setZoomRatio(clamped / activeLensRatio)
+        }
         _config.update {
             it.copy(zoomRatio = clamped, activeCameraId = bestLens?.cameraId ?: it.activeCameraId)
         }

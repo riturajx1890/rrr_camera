@@ -1,63 +1,71 @@
 package com.rrrcamera.app.ui.component.photo
 
-import android.util.Log
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.HdrMode
-import com.rrrcamera.app.ui.component.shared.ExposureSlider
 import com.rrrcamera.app.ui.component.shared.FlashButton
-import com.rrrcamera.app.ui.theme.CameraBackground
 
-private const val TAG = "PhotoControlsBar"
-
+/** Top bar shown above the viewfinder in Photo mode — filter picker, flash, timer, HDR, and settings, matching the reference app's layout. The old always-visible exposure slider now lives as a collapsible overlay on the viewfinder itself (see CameraScreen). */
 @Composable
 fun PhotoControlsBar(
     flashMode: FlashMode,
     photoTimerSeconds: Int,
-    exposureCompensation: Int,
     hdrMode: HdrMode,
     onFlashClick: () -> Unit,
     onTimerClick: () -> Unit,
-    onExposureChange: (Int) -> Unit,
     onHdrClick: () -> Unit,
+    onFilterClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SideEffect {
-        Log.d(TAG, "composed — flashMode=$flashMode, timer=${photoTimerSeconds}s, ev=$exposureCompensation, hdrMode=$hdrMode")
-    }
-
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(CameraBackground)
-            .padding(horizontal = 16.dp)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = 14.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        IconButton(
+            onClick = onFilterClick,
+            modifier = Modifier.size(40.dp).clip(CircleShape)
+        ) {
+            Icon(imageVector = Icons.Filled.PhotoFilter, contentDescription = "Filters", tint = Color.White)
+        }
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             FlashButton(flashMode = flashMode, onClick = onFlashClick)
             PhotoTimer(seconds = photoTimerSeconds, onClick = onTimerClick)
             HdrButton(mode = hdrMode, onClick = onHdrClick)
         }
-        ExposureSlider(
-            value = exposureCompensation,
-            onValueChange = onExposureChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp)
-        )
+
+        IconButton(
+            onClick = onSettingsClick,
+            modifier = Modifier.size(40.dp).clip(CircleShape)
+        ) {
+            Icon(imageVector = Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
+        }
     }
 }

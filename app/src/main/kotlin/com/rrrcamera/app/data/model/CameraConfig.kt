@@ -50,5 +50,7 @@ data class CameraConfig(
     val exposureCompensation: Int = 0,
     /** The bound camera's real CONTROL_AE_COMPENSATION_RANGE, from CameraOpenInfo — the vertical exposure slider uses this instead of a guessed fixed range. */
     val exposureMin: Int = -6,
-    val exposureMax: Int = 6
+    val exposureMax: Int = 6,
+    /** EV per exposureCompensation index (CONTROL_AE_COMPENSATION_STEP), from CameraOpenInfo — lets the UI convert its EV-based slider range into index units. */
+    val exposureStep: Float = 1f / 3f
 )

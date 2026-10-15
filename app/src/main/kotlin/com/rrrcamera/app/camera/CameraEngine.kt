@@ -40,6 +40,8 @@ data class CameraOpenInfo(
     val isFrontCamera: Boolean,
     val exposureMin: Int,
     val exposureMax: Int,
+    /** CONTROL_AE_COMPENSATION_STEP as EV per compensation index — needed to convert an EV-based UI range (e.g. -2..+3 EV) into the index units CONTROL_AE_EXPOSURE_COMPENSATION actually takes. */
+    val exposureStep: Float,
     val previewWidth: Int,
     val previewHeight: Int
 )
@@ -250,6 +252,7 @@ class CameraEngine(private val context: Context) {
                         try {
                             session.setRepeatingRequest(builder.build(), null, backgroundHandler)
                             val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                            val step = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
                             onResult(
                                 Result.success(
                                     CameraOpenInfo(
@@ -257,6 +260,7 @@ class CameraEngine(private val context: Context) {
                                         isFrontCamera = isFrontCamera,
                                         exposureMin = range?.lower ?: -12,
                                         exposureMax = range?.upper ?: 12,
+                                        exposureStep = step?.toFloat()?.takeIf { it > 0f } ?: (1f / 3f),
                                         previewWidth = chosenPreviewWidth,
                                         previewHeight = chosenPreviewHeight
                                     )

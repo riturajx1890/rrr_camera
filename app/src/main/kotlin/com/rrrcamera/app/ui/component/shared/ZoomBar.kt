@@ -123,16 +123,11 @@ fun ZoomBar(
     }
 }
 
-/** Real physical-lens ticks, plus 1.0x (if in range) and a 2x-of-widest-lens digital marker — same set the reference app's own ZoomControl computes. */
+/** Real physical-lens ticks plus 1.0x (if in range) — the extra synthetic 2x/digital-zoom markers this used to add cluttered the bar with steps that aren't distinct lenses; continuous drag between the remaining ticks already covers every ratio in between. The one synthetic tick kept is a 2x digital-zoom preset (pure in-sensor crop on the main lens, no lens switch involved) for devices with no real telephoto beyond 1x, so those users aren't left with only a 1x button. */
 private fun buildButtonZooms(ticks: List<Float>, minZoom: Float, maxZoom: Float): List<Float> {
     val zooms = ticks.toMutableSet()
     if (zooms.none { abs(it - 1f) < 0.01f } && minZoom <= 1f && maxZoom >= 1f) zooms += 1f
-    if (zooms.none { abs(it - 2f) < 0.01f } && maxZoom >= 2f) zooms += 2f
-
-    val maxPhysical = ticks.maxOrNull() ?: 1f
-    val digitalZoom = maxPhysical * 2f
-    if (digitalZoom <= maxZoom && zooms.none { abs(it - digitalZoom) < 0.1f }) zooms += digitalZoom
-
+    if (zooms.none { it > 1.5f } && maxZoom >= 2f) zooms += 2f
     return zooms.sorted()
 }
 

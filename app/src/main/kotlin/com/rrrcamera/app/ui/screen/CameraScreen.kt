@@ -1,53 +1,77 @@
 package com.rrrcamera.app.ui.screen
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rrrcamera.app.data.model.CaptureMode
+import com.rrrcamera.app.ui.component.night.NightExposureBar
+import com.rrrcamera.app.ui.component.night.NightShutter
 import com.rrrcamera.app.ui.component.photo.PhotoControlsBar
 import com.rrrcamera.app.ui.component.photo.PhotoModeIndicator
 import com.rrrcamera.app.ui.component.photo.PhotoShutter
-import com.rrrcamera.app.ui.component.night.NightExposureBar
-import com.rrrcamera.app.ui.component.night.NightShutter
 import com.rrrcamera.app.ui.component.portrait.PortraitBokehSlider
 import com.rrrcamera.app.ui.component.portrait.PortraitDepthOverlay
 import com.rrrcamera.app.ui.component.portrait.PortraitShutter
-import com.rrrcamera.app.ui.component.shared.FilterStrip
+import com.rrrcamera.app.ui.component.shared.AeAfLockBadge
+import com.rrrcamera.app.ui.component.shared.FilterSelectorSheet
 import com.rrrcamera.app.ui.component.shared.FlipCameraButton
 import com.rrrcamera.app.ui.component.shared.FocusRing
 import com.rrrcamera.app.ui.component.shared.GalleryThumbnail
 import com.rrrcamera.app.ui.component.shared.GridOverlay
+import com.rrrcamera.app.ui.component.shared.LockedFocusRing
+import com.rrrcamera.app.ui.component.shared.ManualFocusSlider
 import com.rrrcamera.app.ui.component.shared.ModeBar
 import com.rrrcamera.app.ui.component.shared.SceneSuggestionBadge
+import com.rrrcamera.app.ui.component.shared.SettingsBottomSheet
+import com.rrrcamera.app.ui.component.shared.VerticalExposureSlider
 import com.rrrcamera.app.ui.component.shared.Viewfinder
 import com.rrrcamera.app.ui.component.shared.ZoomBar
 import com.rrrcamera.app.ui.component.shared.ZoomLevelIndicator
@@ -58,15 +82,18 @@ import com.rrrcamera.app.ui.theme.CameraBackground
 import com.rrrcamera.app.ui.theme.CameraOnSurface
 import com.rrrcamera.app.viewmodel.CameraViewModel
 import com.rrrcamera.app.viewmodel.FilterViewModel
+import com.rrrcamera.app.viewmodel.SettingsViewModel
 import com.rrrcamera.app.viewmodel.VideoViewModel
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraScreen(
     cameraViewModel: CameraViewModel,
     videoViewModel: VideoViewModel,
     filterViewModel: FilterViewModel,
+    settingsViewModel: SettingsViewModel,
     onNavigateToGallery: () -> Unit,
-    onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isCapturing by cameraViewModel.isCapturing.collectAsStateWithLifecycle()
@@ -82,6 +109,10 @@ fun CameraScreen(
     val portraitDepthPreview by cameraViewModel.lastPortraitDepthPreview.collectAsStateWithLifecycle()
     val nightFrameCount by cameraViewModel.nightFrameCount.collectAsStateWithLifecycle()
     val detectedScene by cameraViewModel.detectedScene.collectAsStateWithLifecycle()
+    val isFocusLocked by cameraViewModel.isFocusLocked.collectAsStateWithLifecycle()
+    val isManualFocus by cameraViewModel.isManualFocus.collectAsStateWithLifecycle()
+    val focusDistance by cameraViewModel.focusDistance.collectAsStateWithLifecycle()
+    val isCameraReady by cameraViewModel.isCameraReady.collectAsStateWithLifecycle()
 
     val lastMedia = remember(lastCapturedPhoto, lastRecordedVideo) {
         val photo = lastCapturedPhoto
@@ -94,25 +125,15 @@ fun CameraScreen(
         }
     }
 
-    // The resolution/fps picker floats over the live Video preview (see
-    // VideoResolutionPicker) rather than living inside VideoControlsBar, so
-    // its open/closed state lives here. Force-closed once recording starts
-    // or the user leaves Video mode, matching the old in-bar behavior.
     var pickerExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(isRecording, config.mode) {
         if (isRecording || config.mode != CaptureMode.VIDEO) pickerExpanded = false
     }
 
-    // Tap-to-focus ring position, in the Viewfinder's own pixel space —
-    // cleared once FocusRing's animation finishes. Only one Viewfinder is
-    // ever composed at a time (Photo/Portrait XOR Video), so a single
-    // shared slot is enough.
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
-    // Zoom ticks for ZoomBar: on a real multi-lens device (config.
-    // availableZoomRatios has more than the [1x] fallback — see
-    // LensCrossoverDetector), these are the device's actual physical lens
-    // ratios, e.g. [0.6, 1, 2]. Otherwise fall back to a plain digital 2x
-    // tap target when the bound single lens' own zoomState supports it.
+    var lockedFocusOffset by remember { mutableStateOf<Offset?>(null) }
+    var isExposureSliderOpen by remember { mutableStateOf(false) }
+
     val zoomTicks = if (config.availableZoomRatios.size > 1) {
         config.availableZoomRatios
     } else if (config.zoomMaxRatio >= 1.9f) {
@@ -121,12 +142,30 @@ fun CameraScreen(
         listOf(1f)
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CameraBackground)
-    ) {
+    val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    var showFilterSheet by remember { mutableStateOf(false) }
+    val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    var showSettingsSheet by remember { mutableStateOf(false) }
+
+    if (showFilterSheet) {
+        FilterSelectorSheet(
+            filters = filterViewModel.filterList,
+            selectedFilter = selectedFilter,
+            isPremiumUser = isPremiumUser,
+            onFilterSelected = filterViewModel::selectFilter,
+            onDismiss = { showFilterSheet = false },
+            sheetState = filterSheetState
+        )
+    }
+    if (showSettingsSheet) {
+        SettingsBottomSheet(
+            settingsViewModel = settingsViewModel,
+            onDismiss = { showSettingsSheet = false },
+            sheetState = settingsSheetState
+        )
+    }
+
+    val topBar: @Composable (Modifier) -> Unit = { barModifier ->
         when (config.mode) {
             CaptureMode.VIDEO -> VideoControlsBar(
                 selectedQuality = config.videoQuality,
@@ -136,29 +175,15 @@ fun CameraScreen(
                 recordingDurationMillis = recordingDurationMillis,
                 onTogglePicker = { pickerExpanded = !pickerExpanded },
                 onStabilizationClick = cameraViewModel::toggleStabilization,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars)
+                modifier = barModifier
             )
-            CaptureMode.PORTRAIT -> Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CameraBackground)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
+            CaptureMode.PORTRAIT -> Column(modifier = barModifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 PortraitBokehSlider(
                     intensity = bokehIntensity,
                     onIntensityChange = cameraViewModel::setBokehIntensity
                 )
             }
-            CaptureMode.NIGHT -> Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CameraBackground)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
+            CaptureMode.NIGHT -> Column(modifier = barModifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 NightExposureBar(
                     selectedFrameCount = nightFrameCount,
                     onFrameCountSelected = cameraViewModel::setNightFrameCount
@@ -167,36 +192,71 @@ fun CameraScreen(
             else -> PhotoControlsBar(
                 flashMode = config.flashMode,
                 photoTimerSeconds = settings.timerSeconds,
-                exposureCompensation = config.exposureCompensation,
                 hdrMode = settings.hdrMode,
                 onFlashClick = cameraViewModel::cycleFlashMode,
                 onTimerClick = cameraViewModel::cyclePhotoTimer,
-                onExposureChange = cameraViewModel::setExposureCompensation,
                 onHdrClick = cameraViewModel::cycleHdrMode,
-                modifier = Modifier
+                onFilterClick = { showFilterSheet = true },
+                onSettingsClick = { showSettingsSheet = true },
+                modifier = barModifier
+            )
+        }
+    }
+
+    if (config.mode == CaptureMode.VIDEO) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(CameraBackground)
+        ) {
+            topBar(
+                Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
             )
-        }
-
-        if (config.mode == CaptureMode.VIDEO) {
-            // Video: the live preview is one continuous full-bleed layer —
-            // no black rectangle between it and the controls. Grid, zoom,
-            // mode selector, gallery, record button and flip all float as
-            // overlays directly on top of the camera feed.
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 Viewfinder(
                     cameraViewModel = cameraViewModel,
                     modifier = Modifier.fillMaxSize(),
-                    onFocusTap = { focusTapOffset = it }
+                    onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
+                    onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
                 )
                 if (settings.gridEnabled) {
                     GridOverlay(modifier = Modifier.fillMaxSize())
                 }
-                focusTapOffset?.let { pos ->
-                    FocusRing(centerPx = pos, onFinished = { focusTapOffset = null })
+                ViewfinderOverlayContent(
+                    config = config,
+                    isFocusLocked = isFocusLocked,
+                    isManualFocus = isManualFocus,
+                    focusDistance = focusDistance,
+                    isExposureSliderOpen = isExposureSliderOpen,
+                    isCameraReady = isCameraReady,
+                    focusTapOffset = focusTapOffset,
+                    lockedFocusOffset = lockedFocusOffset,
+                    onFocusRingFinished = { focusTapOffset = null },
+                    onUnlockFocus = { cameraViewModel.unlockFocus(); lockedFocusOffset = null },
+                    onToggleExposureSlider = { isExposureSliderOpen = !isExposureSliderOpen },
+                    onExposureChange = cameraViewModel::setExposureCompensation,
+                    onManualFocusChange = cameraViewModel::setFocusDistance,
+                    onDisableManualFocus = cameraViewModel::disableManualFocus,
+                    showZoomBar = false
+                )
+
+                if (isRecording) {
+                    Text(
+                        text = formatDuration(recordingDurationMillis),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 56.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
-                ZoomLevelIndicator(zoomRatio = config.zoomRatio, modifier = Modifier.align(Alignment.Center))
 
                 if (pickerExpanded) {
                     VideoResolutionPicker(
@@ -208,9 +268,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Subtle readability scrim behind the floating controls only
-                // — never a solid black panel — so the preview stays visible
-                // underneath, per the corrected Video UI spec.
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -227,7 +284,9 @@ fun CameraScreen(
                     ZoomBar(
                         currentRatio = config.zoomRatio,
                         ticks = zoomTicks,
-                        onTickSelected = cameraViewModel::setZoomRatio,
+                        minZoom = config.zoomMinRatio,
+                        maxZoom = config.zoomMaxRatio,
+                        onZoomChanged = cameraViewModel::setZoomRatio,
                         modifier = Modifier.padding(bottom = 12.dp)
                     )
                     ModeBar(
@@ -243,7 +302,7 @@ fun CameraScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        GalleryThumbnail(lastMediaUri = lastMedia?.uri, onClick = onNavigateToGallery)
+                        GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = false, onClick = onNavigateToGallery)
                         VideoShutter(
                             onStartRecording = videoViewModel::startRecording,
                             onStopRecording = videoViewModel::stopRecording,
@@ -253,138 +312,378 @@ fun CameraScreen(
                     }
                 }
             }
-        } else {
-            // Photo and Portrait share this layout: the preview is boxed to
-            // the actual capture ratio (4:3, matching CameraEngine's
-            // ResolutionSelector) and centered above a separate black
-            // control panel — there IS a hard boundary between preview and
-            // controls here, unlike Video's full-bleed overlay style.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize(animationSpec = tween(250))
-                        .aspectRatio(3f / 4f)
-                ) {
-                    Viewfinder(
-                        cameraViewModel = cameraViewModel,
-                        modifier = Modifier.fillMaxSize(),
-                        onFocusTap = { focusTapOffset = it }
-                    )
-                    if (settings.gridEnabled) {
-                    GridOverlay(modifier = Modifier.fillMaxSize())
-                }
-                    if (config.mode == CaptureMode.PORTRAIT) {
-                        PortraitDepthOverlay(
-                            depthPreview = portraitDepthPreview,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        )
-                    } else if (config.mode == CaptureMode.PHOTO) {
-                        // Night doesn't run through FilterRenderer either
-                        // (classical multi-frame merge — see
-                        // CaptureNightUseCase), so there's nothing this
-                        // indicator would meaningfully show there.
-                        PhotoModeIndicator(
-                            filterName = selectedFilter?.name,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        )
-                    }
-                    focusTapOffset?.let { pos ->
-                        FocusRing(centerPx = pos, onFinished = { focusTapOffset = null })
-                    }
-                    ZoomLevelIndicator(zoomRatio = config.zoomRatio, modifier = Modifier.align(Alignment.Center))
-                    ZoomBar(
-                        currentRatio = config.zoomRatio,
-                        ticks = zoomTicks,
-                        onTickSelected = cameraViewModel::setZoomRatio,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp)
-                    )
-                    // Suggestion for the *next* still shot, not this one —
-                    // see DetectSceneUseCase for why it isn't live/predictive.
-                    SceneSuggestionBadge(
-                        scene = detectedScene,
-                        onAcceptMode = cameraViewModel::acceptSceneSuggestion,
-                        onDismiss = cameraViewModel::dismissSceneSuggestion,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = 48.dp, top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // Filters apply at capture time (FilterRenderer runs on the
-                // saved photo, not the live feed) and Portrait doesn't run
-                // through FilterRenderer at all (its own segmentation +
-                // depth + blur pipeline — see CapturePortraitUseCase), so
-                // the strip is Photo-only.
-                if (config.mode == CaptureMode.PHOTO) {
-                    FilterStrip(
-                        filters = filterViewModel.filterList,
-                        selectedFilter = selectedFilter,
-                        isPremiumUser = isPremiumUser,
-                        onFilterSelected = filterViewModel::selectFilter,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                }
-                ModeBar(
-                    selectedMode = config.mode,
-                    onModeSelected = cameraViewModel::selectMode,
-                    isRecording = isRecording,
-                    modifier = Modifier.padding(bottom = 16.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 32.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GalleryThumbnail(lastMediaUri = lastMedia?.uri, onClick = onNavigateToGallery)
-                    when (config.mode) {
-                        CaptureMode.PORTRAIT -> PortraitShutter(
-                            onCapture = cameraViewModel::capturePortraitPhoto,
-                            isCapturing = isCapturing
-                        )
-                        CaptureMode.NIGHT -> NightShutter(
-                            onCapture = cameraViewModel::captureNightPhoto,
-                            isCapturing = isCapturing
-                        )
-                        else -> PhotoShutter(
-                            onCapture = { cameraViewModel.capturePhoto(selectedFilter) },
-                            isCapturing = isCapturing
-                        )
-                    }
-                    FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isRecording)
-                }
-            }
         }
+        return
     }
 
-        IconButton(
-            onClick = onNavigateToSettings,
+    // Photo / Portrait / Night — stock-camera layout: full-width 4:3 preview, floating top
+    // bar, bottom panel takes the remaining height (see computeCameraLayout).
+    val density = LocalDensity.current
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var topBarHeightDp by remember { mutableFloatStateOf(DEFAULT_TOP_BAR_HEIGHT_DP) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(CameraBackground)
+    ) {
+        val spec = computeCameraLayout(
+            screenWidth = maxWidth.value,
+            screenHeight = maxHeight.value,
+            statusBarHeight = statusBarHeight.value,
+            navBarHeight = navBarHeight.value,
+            topBarHeight = topBarHeightDp
+        )
+        val overlayTopPadding = spec.overlayTopInset.dp + 8.dp
+
+        Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .offset(y = spec.viewfinderTop.dp)
+                .fillMaxWidth()
+                .height(spec.viewfinderHeight.dp)
         ) {
-            Icon(imageVector = Icons.Filled.Settings, contentDescription = "Settings", tint = CameraOnSurface)
+            Viewfinder(
+                cameraViewModel = cameraViewModel,
+                modifier = Modifier.fillMaxSize(),
+                onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
+                onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
+            )
+            if (settings.gridEnabled) {
+                GridOverlay(modifier = Modifier.fillMaxSize())
+            }
+        }
+
+        // Same origin as the preview (so focus-ring tap offsets line up) but only as tall as
+        // the part of it the bottom panel doesn't cover, so bottom-anchored controls stay visible.
+        Box(
+            modifier = Modifier
+                .offset(y = spec.viewfinderTop.dp)
+                .fillMaxWidth()
+                .height(spec.visibleViewfinderHeight.dp)
+        ) {
+            if (config.mode == CaptureMode.PORTRAIT) {
+                PortraitDepthOverlay(
+                    depthPreview = portraitDepthPreview,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = overlayTopPadding)
+                )
+            } else if (config.mode == CaptureMode.PHOTO) {
+                PhotoModeIndicator(
+                    filterName = selectedFilter?.name,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = overlayTopPadding)
+                )
+            }
+
+            ViewfinderOverlayContent(
+                config = config,
+                isFocusLocked = isFocusLocked,
+                isManualFocus = isManualFocus,
+                focusDistance = focusDistance,
+                isExposureSliderOpen = isExposureSliderOpen,
+                isCameraReady = isCameraReady,
+                focusTapOffset = focusTapOffset,
+                lockedFocusOffset = lockedFocusOffset,
+                onFocusRingFinished = { focusTapOffset = null },
+                onUnlockFocus = { cameraViewModel.unlockFocus(); lockedFocusOffset = null },
+                onToggleExposureSlider = { isExposureSliderOpen = !isExposureSliderOpen },
+                onExposureChange = cameraViewModel::setExposureCompensation,
+                onManualFocusChange = cameraViewModel::setFocusDistance,
+                onDisableManualFocus = cameraViewModel::disableManualFocus,
+                showZoomBar = true,
+                zoomTicks = zoomTicks,
+                onZoomChanged = cameraViewModel::setZoomRatio,
+                topInset = overlayTopPadding
+            )
+
+            SceneSuggestionBadge(
+                scene = detectedScene,
+                onAcceptMode = cameraViewModel::acceptSceneSuggestion,
+                onDismiss = cameraViewModel::dismissSceneSuggestion,
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = overlayTopPadding)
+            )
+        }
+
+        // Floating top bar — the scrim is invisible over the black area above the preview and
+        // only shows when the preview has slid up underneath it on shorter screens.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)
+                    )
+                )
+                .pointerInput(Unit) {}
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .onSizeChanged { size ->
+                    topBarHeightDp = with(density) { size.height.toDp().value }
+                }
+        ) {
+            topBar(Modifier.fillMaxWidth())
+        }
+
+        // Bottom panel: everything below the preview. Overlaps the preview (semi-transparent)
+        // only when the screen is too short to fit both.
+        Column(
+            modifier = Modifier
+                .offset(y = spec.controlsTop.dp)
+                .fillMaxWidth()
+                .height(maxHeight - spec.controlsTop.dp)
+                .background(
+                    if (spec.controlsTop < spec.viewfinderBottom) Color.Black.copy(alpha = 0.6f) else CameraBackground
+                )
+                .pointerInput(Unit) {}
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(top = 12.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
+        ) {
+            ModeBar(
+                selectedMode = config.mode,
+                onModeSelected = cameraViewModel::selectMode,
+                isRecording = isRecording
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery)
+                when (config.mode) {
+                    CaptureMode.PORTRAIT -> PortraitShutter(
+                        onCapture = cameraViewModel::capturePortraitPhoto,
+                        isCapturing = isCapturing
+                    )
+                    CaptureMode.NIGHT -> NightShutter(
+                        onCapture = cameraViewModel::captureNightPhoto,
+                        isCapturing = isCapturing
+                    )
+                    else -> PhotoShutter(
+                        onCapture = { cameraViewModel.capturePhoto(selectedFilter) },
+                        isCapturing = isCapturing
+                    )
+                }
+                FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isRecording)
+            }
         }
     }
+}
+
+/** Shared between the Video and Photo/Portrait/Night viewfinder overlays: zoom level readout, focus rings, AE/AF lock badge, exposure/focus collapsible sliders, and the lens-switch fade — everything that floats directly on top of the live preview regardless of mode. */
+@Composable
+private fun BoxScope.ViewfinderOverlayContent(
+    config: com.rrrcamera.app.data.model.CameraConfig,
+    isFocusLocked: Boolean,
+    isManualFocus: Boolean,
+    focusDistance: Float,
+    isExposureSliderOpen: Boolean,
+    isCameraReady: Boolean,
+    focusTapOffset: Offset?,
+    lockedFocusOffset: Offset?,
+    onFocusRingFinished: () -> Unit,
+    onUnlockFocus: () -> Unit,
+    onToggleExposureSlider: () -> Unit,
+    onExposureChange: (Int) -> Unit,
+    onManualFocusChange: (Float) -> Unit,
+    onDisableManualFocus: () -> Unit,
+    showZoomBar: Boolean,
+    zoomTicks: List<Float> = emptyList(),
+    onZoomChanged: (Float) -> Unit = {},
+    topInset: Dp = 16.dp
+) {
+    ZoomLevelIndicator(zoomRatio = config.zoomRatio, modifier = Modifier.align(Alignment.Center))
+
+    if (focusTapOffset != null && !isFocusLocked) {
+        FocusRing(centerPx = focusTapOffset, onFinished = onFocusRingFinished)
+    }
+    if (isFocusLocked && lockedFocusOffset != null) {
+        LockedFocusRing(centerPx = lockedFocusOffset, onTap = onUnlockFocus)
+    }
+    if (isFocusLocked) {
+        AeAfLockBadge(modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset))
+    }
+
+    if (showZoomBar) {
+        // Zoom ticks + exposure + manual-focus controls share a single row, evenly spaced.
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            ExposureControl(
+                exposureCompensation = config.exposureCompensation,
+                exposureMin = config.exposureMin,
+                exposureMax = config.exposureMax,
+                exposureStep = config.exposureStep,
+                isOpen = isExposureSliderOpen,
+                onToggle = onToggleExposureSlider,
+                onExposureChange = onExposureChange
+            )
+            ZoomBar(
+                currentRatio = config.zoomRatio,
+                ticks = zoomTicks,
+                minZoom = config.zoomMinRatio,
+                maxZoom = config.zoomMaxRatio,
+                onZoomChanged = onZoomChanged
+            )
+            FocusControl(
+                isManualFocus = isManualFocus,
+                focusDistance = focusDistance,
+                onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+                onManualFocusChange = onManualFocusChange
+            )
+        }
+    } else {
+        ExposureControl(
+            exposureCompensation = config.exposureCompensation,
+            exposureMin = config.exposureMin,
+            exposureMax = config.exposureMax,
+            exposureStep = config.exposureStep,
+            isOpen = isExposureSliderOpen,
+            onToggle = onToggleExposureSlider,
+            onExposureChange = onExposureChange,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 28.dp)
+        )
+        FocusControl(
+            isManualFocus = isManualFocus,
+            focusDistance = focusDistance,
+            onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+            onManualFocusChange = onManualFocusChange,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 28.dp)
+        )
+    }
+
+    if (!isCameraReady) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+    }
+}
+
+private const val DEFAULT_MANUAL_FOCUS_DISTANCE = 5f
+
+/** UI-facing brightness/exposure range in EV stops — converted to CONTROL_AE_EXPOSURE_COMPENSATION index units via the device's real CONTROL_AE_COMPENSATION_STEP, since that step size (often 1/3 or 1/6 EV) varies per device and clamping raw index units directly made the slider cover only a sliver of real brightness range on most phones. */
+private const val EXPOSURE_UI_MIN_EV = -3
+private const val EXPOSURE_UI_MAX_EV = 3
+
+/** Sun-icon toggle + collapsible vertical slider — reset sits just above the slider, only while it's open and off-default. */
+@Composable
+private fun ExposureControl(
+    exposureCompensation: Int,
+    exposureMin: Int,
+    exposureMax: Int,
+    exposureStep: Float,
+    isOpen: Boolean,
+    onToggle: () -> Unit,
+    onExposureChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (isOpen) {
+            if (exposureCompensation != 0) {
+                IconButton(
+                    onClick = { onExposureChange(0) },
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.RestartAlt,
+                        contentDescription = "Reset exposure",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+            val step = exposureStep.takeIf { it > 0f } ?: (1f / 3f)
+            val sliderMin = (EXPOSURE_UI_MIN_EV / step).roundToInt().coerceIn(exposureMin, exposureMax)
+            val sliderMax = (EXPOSURE_UI_MAX_EV / step).roundToInt().coerceIn(exposureMin, exposureMax)
+            VerticalExposureSlider(
+                value = exposureCompensation,
+                min = sliderMin,
+                max = sliderMax,
+                labelMin = "$EXPOSURE_UI_MIN_EV",
+                labelMax = "+$EXPOSURE_UI_MAX_EV",
+                onValueChange = onExposureChange,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+        }
+        IconButton(
+            onClick = onToggle,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (isOpen) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WbSunny,
+                contentDescription = "Exposure",
+                tint = if (isOpen) Color.Black else Color.White
+            )
+        }
+    }
+}
+
+/** "f" toggle + collapsible vertical manual-focus slider — reset sits just above the slider, only while it's open and off-default. */
+@Composable
+private fun FocusControl(
+    isManualFocus: Boolean,
+    focusDistance: Float,
+    onToggle: () -> Unit,
+    onManualFocusChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (isManualFocus) {
+            if (focusDistance != DEFAULT_MANUAL_FOCUS_DISTANCE) {
+                IconButton(
+                    onClick = { onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.RestartAlt,
+                        contentDescription = "Reset focus",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+            ManualFocusSlider(
+                distance = focusDistance,
+                onDistanceChange = onManualFocusChange,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+        }
+        IconButton(
+            onClick = onToggle,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (isManualFocus) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
+        ) {
+            Text(
+                text = "f",
+                color = if (isManualFocus) Color.Black else Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        }
+    }
+}
+
+private fun formatDuration(millis: Long): String {
+    val totalSeconds = millis / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(minutes, seconds)
 }

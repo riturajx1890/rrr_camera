@@ -8,8 +8,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,22 +61,16 @@ fun GalleryThumbnail(
     }
 
     Box(
-        modifier = modifier.size(52.dp).clickable(onClick = onClick),
+        modifier = modifier.size(48.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         val bitmap = thumbnail
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(CameraSurfaceVariant)
-                .then(
-                    if (bitmap != null) {
-                        Modifier
-                    } else {
-                        Modifier
-                    }
-                ),
+                .border(width = 1.5.dp, color = CameraOnSurface.copy(alpha = if (bitmap != null) 0.9f else 0.25f), shape = CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -84,7 +78,7 @@ fun GalleryThumbnail(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "Last capture",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Icon(
@@ -95,32 +89,11 @@ fun GalleryThumbnail(
                 )
             }
         }
-        if (bitmap != null) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(androidx.compose.ui.graphics.Color.Transparent)
-            )
-        }
-        // Border ring, on top of the thumbnail image itself.
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-        )
         if (isProcessing) {
             CircularProgressIndicator(
-                modifier = Modifier.size(50.dp),
+                modifier = Modifier.size(46.dp),
                 strokeWidth = 2.dp,
                 color = CameraAccent
-            )
-        }
-        androidx.compose.foundation.Canvas(modifier = Modifier.size(44.dp)) {
-            drawCircle(
-                color = CameraOnSurface.copy(alpha = if (bitmap != null) 0.9f else 0.25f),
-                radius = size.minDimension / 2f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
             )
         }
     }

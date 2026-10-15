@@ -20,7 +20,7 @@ fun FlipCameraButton(
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -28,7 +28,7 @@ fun FlipCameraButton(
             imageVector = Icons.Filled.Cameraswitch,
             contentDescription = "Switch camera",
             tint = if (enabled) CameraOnSurface else CameraOnSurface.copy(alpha = 0.3f),
-            modifier = Modifier.size(26.dp)
+            modifier = Modifier.size(28.dp)
         )
     }
 }

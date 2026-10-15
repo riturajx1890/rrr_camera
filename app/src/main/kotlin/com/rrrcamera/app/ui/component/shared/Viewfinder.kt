@@ -32,7 +32,8 @@ import com.rrrcamera.app.viewmodel.CameraViewModel
 fun Viewfinder(
     cameraViewModel: CameraViewModel,
     modifier: Modifier = Modifier,
-    onFocusTap: (Offset) -> Unit = {}
+    onFocusTap: (Offset) -> Unit = {},
+    onFocusLongPress: (Offset) -> Unit = {}
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
@@ -129,12 +130,20 @@ fun Viewfinder(
     AndroidView(
         modifier = modifier
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val nx = (offset.x / size.width).coerceIn(0f, 1f)
-                    val ny = (offset.y / size.height).coerceIn(0f, 1f)
-                    cameraViewModel.focusAt(nx, ny)
-                    onFocusTap(offset)
-                }
+                detectTapGestures(
+                    onTap = { offset ->
+                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                        cameraViewModel.focusAt(nx, ny)
+                        onFocusTap(offset)
+                    },
+                    onLongPress = { offset ->
+                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                        cameraViewModel.lockFocusAt(nx, ny)
+                        onFocusLongPress(offset)
+                    }
+                )
             }
             .pointerInput(Unit) {
                 detectTransformGestures { _, _, zoom, _ ->
@@ -154,19 +163,23 @@ fun Viewfinder(
 /**
  * TextureView draws its SurfaceTexture buffer stretched to exactly fill the
  * view's own bounds by default, ignoring both the buffer's real aspect ratio
- * and its sensor-mounted rotation — CameraX's PreviewView used to handle all
- * of this internally. This is Google's own verified Camera2Basic sample
- * algorithm (Camera2BasicFragment.configureTransform), specialized for this
- * app always being in its natural/portrait orientation (screenOrientation
- * ="portrait" in the manifest — the sample's own version additionally reads
- * the CURRENT display rotation to handle a rotating UI, which this app never
- * has). The subtle, easy-to-get-wrong part (confirmed by getting it wrong on
- * a real device first, then fetching Google's actual source to compare): the
- * pre-rotation "undo the default stretch" rect must use the buffer's
- * dimensions PRE-SWAPPED (height, width, not width, height) — rotate is the
- * LAST op applied to any given point (postRotate/postScale apply in the
- * order added), so the earlier rect-mapping step has to already reason in
- * post-rotation-shaped terms.
+ * and its sensor-mounted rotation. Structurally this follows Google's
+ * Camera2Basic sample (rect-remap → aspect-fill scale → rotate last), kept
+ * because — unlike sizing/rotating the AndroidView itself via graphicsLayer —
+ * transforming the buffer *content* inside a TextureView whose own layout
+ * bounds never change means anything outside those bounds is auto-clipped by
+ * the normal View canvas, so this can never bleed into sibling composables
+ * (the zoom bar, mode bar, etc.) the way an oversized rotated AndroidView can.
+ *
+ * The rotation sign here is the part that's been genuinely hard to pin down
+ * without a live device: SENSOR_ORIENTATION is documented as "clockwise
+ * degrees to rotate for an upright image" and that exact value already
+ * produces correct JPEG captures via CaptureRequest.JPEG_ORIENTATION, but
+ * TextureView.setTransform's matrix has historically proven easy to get
+ * backwards for exactly this reason (its src/dst rect ordering doesn't behave
+ * like a plain Canvas.drawBitmap matrix) — a positive postRotate(90) did not
+ * produce a correctly-oriented preview on-device, so this now rotates the
+ * opposite direction instead.
  */
 internal fun computePreviewTransform(
     viewWidth: Int,
@@ -184,13 +197,34 @@ internal fun computePreviewTransform(
     val centerY = viewRect.centerY()
 
     when (rotationDegrees) {
-        90, 270 -> {
+        // On-device A/B established the sign empirically: postRotate(+90)
+        // came out 90° left, postRotate(-90) came out 90° right — bisecting
+        // those two symmetric, opposite-direction errors puts the correct
+        // answer at 0° extra rotation. The setRectToRect(viewRect,
+        // bufferRectSwapped, FILL) step above already reorients the content
+        // by itself (its independent-per-axis scale factors, computed
+        // against the deliberately width/height-swapped bufferRect, bake in
+        // the needed 90° correction), so any further postRotate call was
+        // double-applying it.
+        90 -> {
             val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
             bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
             matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
             val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
             matrix.postScale(scale, scale, centerX, centerY)
-            matrix.postRotate(rotationDegrees.toFloat(), centerX, centerY)
+        }
+        // The opposite physical sensor mounting — same swap/scale, but
+        // needs the full 180° flip on top since it's the mirror-image case
+        // of the 90° mounting handled above (untested on-device; extending
+        // the confirmed-correct 90° case by symmetry until a device that
+        // actually reports 270° surfaces).
+        270 -> {
+            val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
+            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
+            matrix.postScale(scale, scale, centerX, centerY)
+            matrix.postRotate(180f, centerX, centerY)
         }
         180 -> matrix.postRotate(180f, centerX, centerY)
     }
