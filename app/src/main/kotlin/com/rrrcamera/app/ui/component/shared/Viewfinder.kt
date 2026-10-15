@@ -171,15 +171,9 @@ fun Viewfinder(
  * the normal View canvas, so this can never bleed into sibling composables
  * (the zoom bar, mode bar, etc.) the way an oversized rotated AndroidView can.
  *
- * The rotation sign here is the part that's been genuinely hard to pin down
- * without a live device: SENSOR_ORIENTATION is documented as "clockwise
- * degrees to rotate for an upright image" and that exact value already
- * produces correct JPEG captures via CaptureRequest.JPEG_ORIENTATION, but
- * TextureView.setTransform's matrix has historically proven easy to get
- * backwards for exactly this reason (its src/dst rect ordering doesn't behave
- * like a plain Canvas.drawBitmap matrix) — a positive postRotate(90) did not
- * produce a correctly-oriented preview on-device, so this now rotates the
- * opposite direction instead.
+ * SENSOR_ORIENTATION is still needed for JPEG captures
+ * (CaptureRequest.JPEG_ORIENTATION), but not as a preview rotation — see
+ * [extraPreviewRotation].
  */
 internal fun computePreviewTransform(
     viewWidth: Int,
@@ -196,39 +190,35 @@ internal fun computePreviewTransform(
     val centerX = viewRect.centerX()
     val centerY = viewRect.centerY()
 
-    when (rotationDegrees) {
-        // On-device A/B established the sign empirically: postRotate(+90)
-        // came out 90° left, postRotate(-90) came out 90° right — bisecting
-        // those two symmetric, opposite-direction errors puts the correct
-        // answer at 0° extra rotation. The setRectToRect(viewRect,
-        // bufferRectSwapped, FILL) step above already reorients the content
-        // by itself (its independent-per-axis scale factors, computed
-        // against the deliberately width/height-swapped bufferRect, bake in
-        // the needed 90° correction), so any further postRotate call was
-        // double-applying it.
-        90 -> {
-            val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
-            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-            val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
-            matrix.postScale(scale, scale, centerX, centerY)
-        }
-        // The opposite physical sensor mounting — same swap/scale, but
-        // needs the full 180° flip on top since it's the mirror-image case
-        // of the 90° mounting handled above (untested on-device; extending
-        // the confirmed-correct 90° case by symmetry until a device that
-        // actually reports 270° surfaces).
-        270 -> {
-            val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
-            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-            val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
-            matrix.postScale(scale, scale, centerX, centerY)
-            matrix.postRotate(180f, centerX, centerY)
-        }
-        180 -> matrix.postRotate(180f, centerX, centerY)
+    if (isSidewaysSensor(rotationDegrees)) {
+        val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
+        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+        val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
+        matrix.postScale(scale, scale, centerX, centerY)
     }
+    val extraRotation = extraPreviewRotation(rotationDegrees)
+    if (extraRotation != 0f) matrix.postRotate(extraRotation, centerX, centerY)
 
     if (mirror) matrix.postScale(-1f, 1f, centerX, centerY)
     return matrix
+}
+
+/** 90° and 270° sensors deliver a landscape buffer into this portrait-locked view, so the rect-remap must use the buffer's swapped (height, width) shape. */
+internal fun isSidewaysSensor(rotationDegrees: Int): Boolean = rotationDegrees == 90 || rotationDegrees == 270
+
+/**
+ * Rotation applied on top of the rect-remap, for a portrait-locked UI.
+ *
+ * The camera framework already applies SENSOR_ORIENTATION to the
+ * SurfaceTexture's own buffer transform, so 90° and 270° sensors need no
+ * extra rotation (on-device A/B on the 90° back camera: +90 came out 90° left,
+ * -90 came out 90° right, so 0 is correct). This is also why Google's
+ * Camera2Basic only rotates for display rotation, never sensor orientation.
+ * A 270° sensor is not a "mirror image" of the 90° case needing a 180° flip;
+ * that flip rendered typical front cameras (which report 270°) upside down.
+ */
+internal fun extraPreviewRotation(rotationDegrees: Int): Float = when (rotationDegrees) {
+    180 -> 180f
+    else -> 0f
 }
