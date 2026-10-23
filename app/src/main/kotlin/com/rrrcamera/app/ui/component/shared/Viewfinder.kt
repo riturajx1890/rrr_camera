@@ -104,10 +104,21 @@ fun Viewfinder(
     }
 
     DisposableEffect(lifecycleOwner) {
+        // Only a resume that follows a pause reopens. The first ON_RESUME
+        // arrives just after the first open has started, and bumping the
+        // trigger then cancelled that open and started a second one (cold
+        // start opened the camera twice).
+        var paused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> cameraViewModel.pauseCamera()
-                Lifecycle.Event.ON_RESUME -> resumeTrigger++
+                Lifecycle.Event.ON_PAUSE -> {
+                    paused = true
+                    cameraViewModel.pauseCamera()
+                }
+                Lifecycle.Event.ON_RESUME -> if (paused) {
+                    paused = false
+                    resumeTrigger++
+                }
                 else -> Unit
             }
         }

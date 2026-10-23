@@ -82,7 +82,7 @@ Each finding against today's code. "Design" = only a doc problem; "Code" = also 
 
 - [x] 2.1 `AppContainer` in `RRRCameraApplication` with the lifecycle in doc 04 §5; `onTrimMemory` → `ModelHost.evict()` for models no queued job needs.
 - [x] 2.2 Split `CameraConfig` → `CameraIntent` / `SessionConfig` / `SessionInfo` + `SurfaceToken`. Settings one-direction.
-- [ ] 2.3 `CameraDevicePort` interface + `FakeCameraDevice` that can delay, reorder and duplicate callbacks.
+- [x] 2.3 `CameraDevicePort` interface + `FakeCameraDevice` that can delay, reorder and duplicate callbacks.
 
 #### Phase 2 — 5W + H (2026-10-23)
 | | |
@@ -182,6 +182,21 @@ engine" gate is already true by accident (see evidence); the container makes it 
 - **Found, not fixed (U2):** swipe-to-change-mode does nothing on device — `Modifier.modeSwipe` is on
   the box around the Viewfinder, whose own gesture detector consumes single-finger drags first.
   Logged in PLAN_UI_REDESIGN U2.2.
+- **2.3**: `CameraDevicePort` = today's engine surface one-for-one (no `gen` yet — Phase 3's
+  controller is what uses it). `CameraEngine` implements it; `CameraRepositoryImpl` takes the port
+  plus the lens list / front id / "lenses ready" as parameters (defaults from `DeviceCameraCache`,
+  which now also finds the front camera in `warm()`), so it has no Context. Test-only:
+  `kotlinx-coroutines-test`, `unitTests.isReturnDefaultValues`, `FakeCameraDevice` (records calls,
+  holds opens and releases them in any order, fails the next open, pushes disconnect / recording
+  events). `CameraRepositoryTest` 7 cases: an open never changes its own session config; settings
+  reach the camera without a reopen; a lens crossing sends no zoom to the old session; zoom re-seeded
+  relative to the lens actually opened; a failed open reports nothing; lens detection finishing
+  recomputes the config; the fake's out-of-order release. 163 unit tests, lint 0 errors.
+- **Found while checking 2.3 on the emulator: cold start still opened twice** — not via the config
+  this time but via `resumeTrigger`: the first `ON_RESUME` arrives just after the first open starts,
+  re-keys the effect, cancels that open and starts another (on the vivo the cancelled open never
+  reached the camera service, which is why its CONNECT count read 1). Now only a resume that follows
+  a pause reopens. Emulator: cold start 1 `open(` ×3, Home → return still reopens once.
 
 ### Phase 3 — Session controller (doc 02)
 **Exit gate:** doc 02 §5 JVM race cases 1–7 pass; device checks 02 §5.1–6 pass.
