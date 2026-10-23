@@ -50,7 +50,7 @@ class AppContainer(context: Context) {
     val galleryRepository by lazy { GalleryRepositoryImpl(appContext) }
     val settingsRepository by lazy { SettingsRepositoryImpl(appContext) }
     val cameraRepository by lazy {
-        CameraRepositoryImpl(appContext, cameraEngine, galleryRepository, settingsRepository, appScope)
+        CameraRepositoryImpl(cameraEngine, galleryRepository, settingsRepository, appScope)
     }
 
     val deviceTier by lazy { DeviceCapability.overallTier(appContext) }

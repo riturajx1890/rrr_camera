@@ -1,6 +1,7 @@
 package com.rrrcamera.app.core.utils
 
 import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.util.Log
 import com.rrrcamera.app.camera.LensDetector
@@ -35,6 +36,10 @@ object DeviceCameraCache {
     var backLenses: List<PhysicalLens> = emptyList()
         private set
 
+    /** The first front-facing camera, if any. Null until [warm] runs. */
+    var frontCameraId: String? = null
+        private set
+
     /** False until [warm] finishes. The splash waits on it, and the camera repository recomputes its session config when it flips. */
     private val _warmed = MutableStateFlow(false)
     val warmed: StateFlow<Boolean> = _warmed.asStateFlow()
@@ -43,6 +48,11 @@ object DeviceCameraCache {
         val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         cameraCount = runCatching { cameraManager.cameraIdList.size }.getOrNull()
         backLenses = runCatching { LensDetector.detectBackLenses(context) }.getOrDefault(emptyList())
+        frontCameraId = runCatching {
+            cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+            }
+        }.getOrNull()
 
         Log.d(TAG, "warmed: cameraCount=$cameraCount, backLenses=$backLenses")
         _warmed.value = true

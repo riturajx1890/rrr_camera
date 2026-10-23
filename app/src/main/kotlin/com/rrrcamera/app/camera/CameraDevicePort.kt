@@ -1,0 +1,55 @@
+package com.rrrcamera.app.camera
+
+import android.graphics.SurfaceTexture
+import com.rrrcamera.app.data.model.CaptureMode
+import com.rrrcamera.app.data.model.FlashMode
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Everything above the camera needs from Camera2 (design doc 01 §4.5, problem
+ * A9). CameraEngine implements it on the device; FakeCameraDevice implements
+ * it in JVM tests, where it can hold, reorder and fail calls — so the
+ * repository, and later the session controller (Phase 3), can be tested
+ * without a phone.
+ *
+ * Today's shape, one-for-one with what CameraRepositoryImpl calls. The
+ * generation number on every call and result (doc 01 §4.5) comes with the
+ * Phase 3 controller, which is what uses it.
+ */
+interface CameraDevicePort {
+    /** Opens [cameraId] with a preview session into [surfaceTexture]; closes whatever was open first. Returns once frames are about to flow. */
+    suspend fun open(
+        cameraId: String,
+        mode: CaptureMode,
+        flashMode: FlashMode,
+        jpegQuality: Int,
+        videoFps: Int,
+        stabilizationEnabled: Boolean,
+        surfaceTexture: SurfaceTexture,
+        previewViewWidth: Int,
+        previewViewHeight: Int
+    ): CameraOpenInfo
+
+    /** Stops and saves any recording, then closes the device. Never throws. */
+    suspend fun close()
+
+    /** One still from the open session, as the HAL's JPEG bytes. */
+    suspend fun captureStill(): ByteArray
+
+    suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean)
+    suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult
+
+    val isRecording: StateFlow<Boolean>
+    val recordingResults: StateFlow<RecordingEvent?>
+    val disconnects: StateFlow<Int>
+
+    // Controls on the open session — applied to the repeating request, no reopen.
+    fun setZoomRatio(ratio: Float)
+    fun setExposureCompensation(value: Int)
+    fun setFlashMode(mode: FlashMode)
+    fun setJpegQuality(value: Int)
+    fun focusAt(tapX: Float, tapY: Float)
+    suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean
+    fun unlockFocus()
+    fun setFocusDistance(distance: Float)
+}

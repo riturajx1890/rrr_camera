@@ -1,11 +1,9 @@
 package com.rrrcamera.app.data.repository
 
-import android.content.Context
 import android.graphics.SurfaceTexture
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.net.Uri
-import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.camera.CameraDevicePort
+import com.rrrcamera.app.camera.PhysicalLens
 import com.rrrcamera.app.camera.RecordingEvent
 import com.rrrcamera.app.camera.RecordingResult
 import com.rrrcamera.app.camera.decodeUprightJpeg
@@ -42,17 +40,18 @@ private const val MAX_ZOOM_RATIO = 10f
  * Main.immediate.
  */
 class CameraRepositoryImpl(
-    private val context: Context,
-    private val cameraEngine: CameraEngine,
+    private val cameraEngine: CameraDevicePort,
     private val galleryRepository: GalleryRepository,
     settingsRepository: SettingsRepository,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    // Device facts, from DeviceCameraCache on the phone; tests pass their own.
+    private val backLenses: () -> List<PhysicalLens> = { DeviceCameraCache.backLenses },
+    private val frontCameraId: () -> String? = { DeviceCameraCache.frontCameraId },
+    lensesReady: StateFlow<Boolean> = DeviceCameraCache.warmed
 ) : CameraRepository {
 
     private val intent = MutableStateFlow(CameraIntent())
     private val sessionInfo = MutableStateFlow<SessionInfo?>(null)
-
-    private val frontCameraId: String? by lazy { findFrontCameraId() }
 
     private val _sessionConfig = MutableStateFlow(computeSessionConfig())
     override val sessionConfig: StateFlow<SessionConfig> = _sessionConfig.asStateFlow()
@@ -72,7 +71,7 @@ class CameraRepositoryImpl(
         // The lens list is empty until DeviceCameraCache.warm() finishes, which
         // can be after this repository is built; recompute once it has.
         scope.launch(Dispatchers.Main.immediate) {
-            DeviceCameraCache.warmed.collect { if (it) refresh() }
+            lensesReady.collect { if (it) refresh() }
         }
         // Settings flow one way (design doc 01 §4.3, problem A4): DataStore ->
         // here. ViewModels only write DataStore; they no longer also set the
@@ -94,8 +93,8 @@ class CameraRepositoryImpl(
 
     private fun computeSessionConfig(): SessionConfig {
         val wanted = intent.value
-        val front = if (wanted.lens == Lens.FRONT) frontCameraId else null
-        return sessionConfigFor(wanted, DeviceCameraCache.backLenses, front)
+        val front = if (wanted.lens == Lens.FRONT) frontCameraId() else null
+        return sessionConfigFor(wanted, backLenses(), front)
     }
 
     private fun refresh() {
@@ -131,17 +130,17 @@ class CameraRepositoryImpl(
         cameraEngine.setExposureCompensation(intent.value.exposureCompensation)
 
         val isFront = wanted.lens == Lens.FRONT
-        val backLenses = DeviceCameraCache.backLenses
-        val zoomMin = if (isFront || backLenses.isEmpty()) 1f else backLenses.minOf { it.zoomRatio }
+        val lenses = backLenses()
+        val zoomMin = if (isFront || lenses.isEmpty()) 1f else lenses.minOf { it.zoomRatio }
         val zoomMax = if (isFront) 1f else MAX_ZOOM_RATIO
-        val availableRatios = if (isFront) listOf(1f) else backLenses.map { it.zoomRatio }.distinct().sorted()
+        val availableRatios = if (isFront) listOf(1f) else lenses.map { it.zoomRatio }.distinct().sorted()
         val clampedZoom = intent.value.zoomRatio.coerceIn(zoomMin, zoomMax)
         // A fresh open() resets the engine's CONTROL_ZOOM_RATIO, so re-seed it
         // relative to the lens this call actually opened (cameraId) — not the
         // lens for the current ratio, which can differ if the user dragged
         // across a lens boundary while this open was in flight.
         openedCameraId = cameraId
-        val openedLensRatio = if (isFront) 1f else ZoomMath.lensRatio(cameraId, backLenses)
+        val openedLensRatio = if (isFront) 1f else ZoomMath.lensRatio(cameraId, lenses)
         cameraEngine.setZoomRatio(ZoomMath.relativeZoom(clampedZoom, openedLensRatio))
 
         sessionInfo.value = SessionInfo(
@@ -237,7 +236,7 @@ class CameraRepositoryImpl(
         val clamped = ratio.coerceIn(info?.zoomMinRatio ?: 1f, info?.zoomMaxRatio ?: 1f)
         val plan = ZoomMath.plan(
             absoluteRatio = clamped,
-            lenses = DeviceCameraCache.backLenses,
+            lenses = backLenses(),
             openedCameraId = openedCameraId,
             isFront = intent.value.lens == Lens.FRONT
         )
@@ -258,13 +257,6 @@ class CameraRepositoryImpl(
 
     override fun setFocusDistance(distance: Float) {
         cameraEngine.setFocusDistance(distance)
-    }
-
-    private fun findFrontCameraId(): String? {
-        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        return manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
-        }
     }
 
     private fun VideoQuality.toDimensions(): Pair<Int, Int> = when (this) {

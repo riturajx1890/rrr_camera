@@ -101,7 +101,7 @@ data class RecordingEvent(val seq: Long, val result: RecordingResult)
  * The camera thread is never quit: the engine lives as long as the
  * process-wide AppContainer that owns it (doc 04 §2).
  */
-class CameraEngine(private val context: Context) {
+class CameraEngine(private val context: Context) : CameraDevicePort {
 
     init {
         // One per process (AppContainer). Info level: vivo hides Log.d, and
@@ -144,15 +144,15 @@ class CameraEngine(private val context: Context) {
 
     private val _isRecording = MutableStateFlow(false)
     /** True from a successful [startVideoRecording] until the clip is finalised — the only source of "recording" for the UI. */
-    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+    override val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
     private val _recordingResults = MutableStateFlow<RecordingEvent?>(null)
     /** Every finished recording, whoever stopped it (the user, a close, a disconnect). */
-    val recordingResults: StateFlow<RecordingEvent?> = _recordingResults.asStateFlow()
+    override val recordingResults: StateFlow<RecordingEvent?> = _recordingResults.asStateFlow()
 
     private val _disconnects = MutableStateFlow(0)
     /** Bumped when an OPEN session is lost (another app took the camera, or a device error). */
-    val disconnects: StateFlow<Int> = _disconnects.asStateFlow()
+    override val disconnects: StateFlow<Int> = _disconnects.asStateFlow()
 
     // Real bug this fixes, found via on-device logcat: Compose's Viewfinder
     // re-runs its camera-open LaunchedEffect whenever CameraConfig changes,
@@ -186,7 +186,7 @@ class CameraEngine(private val context: Context) {
      * (not just once CameraDevice.open() succeeded) — a caller awaiting this
      * can safely assume frames are about to arrive.
      */
-    suspend fun open(
+    override suspend fun open(
         cameraId: String,
         mode: CaptureMode,
         flashMode: FlashMode,
@@ -433,7 +433,7 @@ class CameraEngine(private val context: Context) {
     // activeCameraId (see LensDetector.bestLensFor), not by this method.
     // Below API 30: falls back to SCALER_CROP_REGION digital zoom.
 
-    fun setZoomRatio(ratio: Float) = onCamera {
+    override fun setZoomRatio(ratio: Float) = onCamera {
         currentZoomRatio = ratio.coerceIn(0.1f, MAX_ZOOM_RATIO)
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
@@ -463,7 +463,7 @@ class CameraEngine(private val context: Context) {
     // ── Focus ─────────────────────────────────────────────────────────────
 
     /** Tap-to-focus — one-shot AF at [tapX],[tapY] (normalized view-local 0..1), auto-reverts to continuous AF after 3s. */
-    fun focusAt(tapX: Float, tapY: Float) = onCamera {
+    override fun focusAt(tapX: Float, tapY: Float) = onCamera {
         if (maxAfRegions == 0) return@onCamera
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
@@ -507,7 +507,7 @@ class CameraEngine(private val context: Context) {
      * session, or the request failed), so the UI never shows a lock that
      * didn't happen.
      */
-    suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean = withContext(cameraDispatcher) {
+    override suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean = withContext(cameraDispatcher) {
         if (maxAfRegions == 0) return@withContext false
         val session = captureSession ?: return@withContext false
         val builder = previewRequestBuilder ?: return@withContext false
@@ -567,7 +567,7 @@ class CameraEngine(private val context: Context) {
         builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
     }
 
-    fun unlockFocus() = onCamera {
+    override fun unlockFocus() = onCamera {
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
         clearAfRevert()
@@ -587,7 +587,7 @@ class CameraEngine(private val context: Context) {
     }
 
     /** Manual focus distance in diopters (0 = infinity); negative reverts to continuous AF. Real hardware manual-focus control, not simulated. */
-    fun setFocusDistance(distance: Float) = onCamera {
+    override fun setFocusDistance(distance: Float) = onCamera {
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
         try {
@@ -639,7 +639,7 @@ class CameraEngine(private val context: Context) {
 
     // ── Flash / exposure ─────────────────────────────────────────────────
 
-    fun setFlashMode(mode: FlashMode) = onCamera {
+    override fun setFlashMode(mode: FlashMode) = onCamera {
         flashMode = mode
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
@@ -651,7 +651,7 @@ class CameraEngine(private val context: Context) {
         }
     }
 
-    fun setExposureCompensation(value: Int) = onCamera {
+    override fun setExposureCompensation(value: Int) = onCamera {
         val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         currentExposureCompensation = if (range != null) value.coerceIn(range.lower, range.upper) else value
         val session = captureSession ?: return@onCamera
@@ -665,7 +665,7 @@ class CameraEngine(private val context: Context) {
     }
 
     /** JPEG quality is a still-request setting only (IspTuning.applyToCapture) — it never needs a reopen. */
-    fun setJpegQuality(value: Int) = onCamera {
+    override fun setJpegQuality(value: Int) = onCamera {
         jpegQuality = value
     }
 
@@ -681,7 +681,7 @@ class CameraEngine(private val context: Context) {
      * timed-out frame is cancelled in the matcher, so if it arrives later it
      * is closed and dropped, never handed to the next shot.
      */
-    suspend fun captureStill(): ByteArray = lifecycleMutex.withLock {
+    override suspend fun captureStill(): ByteArray = lifecycleMutex.withLock {
         withContext(cameraDispatcher) {
             val session = captureSession
             val device = cameraDevice
@@ -782,7 +782,7 @@ class CameraEngine(private val context: Context) {
 
     // ── Video recording ───────────────────────────────────────────────────
 
-    suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean) {
+    override suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean) {
         lifecycleMutex.withLock {
             withContext(cameraDispatcher) {
                 check(!_isRecording.value) { "Already recording" }
@@ -874,7 +874,7 @@ class CameraEngine(private val context: Context) {
     }
 
     /** Stops recording, publishes the clip, and restores the plain preview session. */
-    suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult =
+    override suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult =
         withContext(NonCancellable) {
             lifecycleMutex.withLock {
                 val result = finishRecordingLocked() ?: return@withLock RecordingResult.Discarded("not recording")
@@ -954,7 +954,7 @@ class CameraEngine(private val context: Context) {
      * closes the device on the camera thread. Not cancellable, so a cleared
      * ViewModel scope can't leave the camera open. Safe to call twice.
      */
-    suspend fun close() = withContext(NonCancellable) {
+    override suspend fun close() = withContext(NonCancellable) {
         lifecycleMutex.withLock {
             finishRecordingLocked()
             withContext(cameraDispatcher) { closeInternal() }
