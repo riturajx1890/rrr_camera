@@ -2,6 +2,7 @@ package com.rrrcamera.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -69,14 +70,23 @@ class MainActivity : ComponentActivity() {
     private val cameraRepository by lazy { CameraRepositoryImpl(applicationContext, cameraEngine, galleryRepository) }
     private val settingsRepository by lazy { SettingsRepositoryImpl(applicationContext) }
 
-    // Heavy ML model loads (MiDaS memory-maps ~63MB) — lazy so they only
-    // happen when Portrait/scene-detection is actually used, not at app
-    // startup. segmentationEngine is shared between Portrait and scene
-    // detection (its person-mask coverage is also the PORTRAIT_SUBJECT
-    // signal — see SceneClassifier) rather than loading the model twice.
-    private val segmentationEngine by lazy { SegmentationEngine(applicationContext) }
-    private val depthEstimator by lazy { DepthEstimator(applicationContext) }
-    private val sceneClassifier by lazy { SceneClassifier(applicationContext) }
+    private val deviceTier by lazy { DeviceCapability.overallTier(applicationContext) }
+
+    // Native threads per interpreter. Coroutine parallelism doesn't cap
+    // LiteRT's own thread pool, and 4 threads per model competed with the
+    // camera thread and RenderThread on smaller devices (design doc 04 §3).
+    // Starting values — tune from Perfetto traces.
+    private val mlThreads by lazy { if (deviceTier == DeviceTier.HIGH) 4 else 2 }
+
+    // Heavy ML models (MiDaS memory-maps ~63MB). Each engine loads its model
+    // on first inference (ModelHost), not when constructed, so building the
+    // ViewModels loads nothing. segmentationEngine is shared between
+    // Portrait and scene detection (its person-mask coverage is also the
+    // PORTRAIT_SUBJECT signal — see SceneClassifier) rather than loading the
+    // model twice; ModelHost serialises the two.
+    private val segmentationEngine by lazy { SegmentationEngine(applicationContext, mlThreads) }
+    private val depthEstimator by lazy { DepthEstimator(applicationContext, mlThreads) }
+    private val sceneClassifier by lazy { SceneClassifier(applicationContext, mlThreads) }
 
     // Step 32: only one MIRNet precision variant exists (see NightDenoiser's
     // doc comment), so tier-gating here means skipping the extra learned
@@ -84,9 +94,9 @@ class MainActivity : ComponentActivity() {
     // — CaptureNightUseCase still produces a real classical-merge-only
     // result when this is null.
     private val nightDenoiser by lazy {
-        when (DeviceCapability.overallTier(applicationContext)) {
+        when (deviceTier) {
             DeviceTier.LOW -> null
-            DeviceTier.MID, DeviceTier.HIGH -> NightDenoiser(applicationContext)
+            DeviceTier.MID, DeviceTier.HIGH -> NightDenoiser(applicationContext, mlThreads)
         }
     }
 
@@ -95,11 +105,15 @@ class MainActivity : ComponentActivity() {
     // LOW-tier devices (CapturePhotoUseCase falls back to the plain digital
     // zoom result when this is null).
     private val superResEngine by lazy {
-        when (DeviceCapability.overallTier(applicationContext)) {
+        when (deviceTier) {
             DeviceTier.LOW -> null
-            DeviceTier.MID, DeviceTier.HIGH -> SuperResEngine(applicationContext)
+            DeviceTier.MID, DeviceTier.HIGH -> SuperResEngine(applicationContext, mlThreads)
         }
     }
+
+    // The Night merge still holds one full-res pixel array per frame, so
+    // LOW tier is capped at 4 frames (design doc 03 §3.3 budget table).
+    private val maxNightFrames by lazy { if (deviceTier == DeviceTier.LOW) 4 else 12 }
 
     private val cameraViewModel: CameraViewModel by viewModels {
         viewModelFactory {
@@ -111,7 +125,7 @@ class MainActivity : ComponentActivity() {
                     capturePhotoUseCase,
                     captureHdrUseCase,
                     CapturePortraitUseCase(cameraRepository, galleryRepository, segmentationEngine, depthEstimator),
-                    CaptureNightUseCase(cameraRepository, galleryRepository, nightDenoiser),
+                    CaptureNightUseCase(cameraRepository, galleryRepository, nightDenoiser, maxNightFrames),
                     CaptureAutoHdrUseCase(capturePhotoUseCase, captureHdrUseCase, galleryRepository),
                     DetectSceneUseCase(galleryRepository, segmentationEngine, sceneClassifier),
                     SwitchLensUseCase(cameraRepository),
@@ -157,7 +171,9 @@ class MainActivity : ComponentActivity() {
     private var deviceInfoReady = false
 
     private val requestPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        hasCameraPermission = grants[Manifest.permission.CAMERA] == true
+        // CAMERA is absent from grants when only a different permission was asked for.
+        hasCameraPermission = grants[Manifest.permission.CAMERA]
+            ?: (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,10 +189,17 @@ class MainActivity : ComponentActivity() {
 
         hasCameraPermission =
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val hasAudioPermission =
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (!hasCameraPermission || !hasAudioPermission) {
-            requestPermissions.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        // API 24–28 save photos and videos into DCIM/Camera directly (no
+        // scoped storage), which needs this at runtime — it was declared in
+        // the manifest but never requested, so every save failed there.
+        val wanted = buildList {
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            requestPermissions.launch(missing.toTypedArray())
         }
 
         setContent {

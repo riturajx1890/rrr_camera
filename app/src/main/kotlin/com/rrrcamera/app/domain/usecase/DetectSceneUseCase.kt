@@ -5,6 +5,7 @@ import com.rrrcamera.app.data.model.SceneType
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.SceneClassifier
 import com.rrrcamera.app.ml.SegmentationEngine
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Runs scene detection against an already-captured photo, not a
@@ -22,10 +23,24 @@ class DetectSceneUseCase(
     private val segmentationEngine: SegmentationEngine,
     private val sceneClassifier: SceneClassifier
 ) {
-    suspend operator fun invoke(uri: Uri): SceneType = runCatching {
-        val bitmap = galleryRepository.readPhotoBitmap(uri)
-        val mask = segmentationEngine.segment(bitmap)
-        val personCoverage = mask.count { it > 0.5f }.toFloat() / mask.size
-        sceneClassifier.detectScene(bitmap, personCoverage)
-    }.getOrElse { SceneType.NONE }
+    suspend operator fun invoke(uri: Uri): SceneType = try {
+        // The models take 256/224 px — decode at an inSampleSize near that,
+        // not the full 16 MP (~64 MB) after every shot (design doc 03 P9).
+        val bitmap = galleryRepository.readPhotoBitmap(uri, minShortSide = PROXY_SHORT_SIDE)
+        try {
+            val mask = segmentationEngine.segment(bitmap)
+            val personCoverage = mask.count { it > 0.5f }.toFloat() / mask.size
+            sceneClassifier.detectScene(bitmap, personCoverage)
+        } finally {
+            bitmap.recycle()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        SceneType.NONE
+    }
+
+    private companion object {
+        const val PROXY_SHORT_SIDE = 256
+    }
 }

@@ -1,53 +1,79 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.net.Uri
 import com.rrrcamera.app.camera.FilterRenderer
+import com.rrrcamera.app.camera.ZoomMath
+import com.rrrcamera.app.camera.superResApplies
+import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.data.model.CameraConfig
+import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.SuperResEngine
 import com.rrrcamera.app.profiles.BaseFilter
-import kotlin.math.abs
 
 /**
  * [superResEngine] is nullable and tier-gated the same way NightDenoiser is
  * (see MainActivity) — only constructed for MID/HIGH tier devices, since
  * per-tile super-resolution is real extra work at capture time.
  *
- * Only runs when the current shot is genuinely a plain digital crop with no
- * matching physical lens (see [isPureDigitalZoom] / Step 33's
- * LensCrossoverDetector) — a zoom ratio that lands on a real physical lens
- * is already optical detail, so re-upscaling it would be redundant work for
- * no visible gain.
+ * Only runs when the shot is a digital crop of at least
+ * SUPER_RES_MIN_DIGITAL_ZOOM of the lens that's open: SuperResEngine always
+ * outputs 1600x1200, so below that the crop already has more real pixels
+ * and upscaling could only lower the resolution (design doc 03 §3.3). A
+ * zoom ratio that lands on a real physical lens is optical detail and
+ * never qualifies.
  */
 class CapturePhotoUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository,
     private val superResEngine: SuperResEngine?
 ) {
-    suspend operator fun invoke(filter: BaseFilter?): Result<MediaItem.Photo> {
+    suspend operator fun invoke(filter: BaseFilter?): Result<MediaItem.Photo> = runCatching {
+        galleryRepository.publishOrDiscard(capturePending(filter))
+    }
+
+    /**
+     * Captures and processes one photo but leaves it pending (invisible).
+     * The caller must publish or delete the returned Uri — CaptureAutoHdrUseCase
+     * uses this so its trial shot never shows up in the gallery.
+     */
+    suspend fun capturePending(filter: BaseFilter?): Uri {
         val displayName = "RRR_${System.currentTimeMillis()}"
         val config = cameraRepository.config.value
-        val activeSuperRes = superResEngine.takeIf { isPureDigitalZoom(config) }
+        val activeSuperRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
 
-        return cameraRepository.capturePhoto(displayName).mapCatching { uri ->
+        val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
+        try {
             if (activeSuperRes != null || filter != null) {
                 val exifOrientation = galleryRepository.readExifOrientation(uri)
                 var bitmap = galleryRepository.readPhotoBitmap(uri)
                 if (activeSuperRes != null) {
-                    bitmap = activeSuperRes.upscale(bitmap)
+                    stageOrNull("super-res") { activeSuperRes.upscale(bitmap) }?.let { upscaled ->
+                        bitmap.recycle()
+                        bitmap = upscaled
+                    }
                 }
                 if (filter != null) {
-                    bitmap = FilterRenderer.render(bitmap, filter.profile)
+                    stageOrNull("filter ${filter.id}") { FilterRenderer.render(bitmap, filter.profile) }?.let { filtered ->
+                        if (filtered !== bitmap) bitmap.recycle()
+                        bitmap = filtered
+                    }
                 }
                 galleryRepository.overwritePhoto(uri, bitmap, exifOrientation, config.jpegQuality)
+                bitmap.recycle()
             }
-            galleryRepository.readPhoto(uri)
+            return uri
+        } catch (e: Throwable) {
+            galleryRepository.discard(uri)
+            throw e
         }
     }
 
-    private fun isPureDigitalZoom(config: CameraConfig): Boolean {
-        if (config.zoomRatio <= 1.05f) return false
-        return config.availableZoomRatios.none { abs(it - config.zoomRatio) < 0.05f }
+    /** How far the shot is cropped beyond the physical lens that's open (1 = no digital zoom). */
+    private fun digitalZoom(config: CameraConfig): Float {
+        if (config.lens == Lens.FRONT) return 1f
+        return ZoomMath.relativeZoom(config.zoomRatio, ZoomMath.lensRatio(config.activeCameraId, DeviceCameraCache.backLenses))
     }
 }

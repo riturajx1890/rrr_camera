@@ -1,10 +1,13 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.net.Uri
 import com.rrrcamera.app.camera.NightMerge
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.NightDenoiser
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Classical multi-frame night capture: [frameCount] sequential captures at
@@ -21,47 +24,62 @@ import com.rrrcamera.app.ml.NightDenoiser
  * entirely on low-tier devices — see MainActivity, which only constructs a
  * real NightDenoiser for MID/HIGH tier. Skipping it still leaves the real,
  * useful classical-merge-only result, not a broken capture.
+ *
+ * [maxFrames] caps the burst per tier (LOW: 4): the merge still holds one
+ * pixel array per frame. Frames are decoded one at a time, so N full-res
+ * bitmaps are never alive at once (design doc 03 P5); the tiled merge that
+ * removes the per-frame arrays is plan Phase 5.
+ *
+ * Every frame is pending (never visible in the gallery). Only the merged
+ * first frame is published; the rest are deleted whatever happens,
+ * including a burst that fails halfway.
  */
 class CaptureNightUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository,
-    private val nightDenoiser: NightDenoiser?
+    private val nightDenoiser: NightDenoiser?,
+    private val maxFrames: Int
 ) {
     suspend operator fun invoke(frameCount: Int): Result<MediaItem.Photo> = runCatching {
-        require(frameCount >= 2) { "Night capture needs at least 2 frames, got $frameCount" }
+        val count = frameCount.coerceAtMost(maxFrames)
+        require(count >= 2) { "Night capture needs at least 2 frames, got $count" }
 
-        val uris = (0 until frameCount).map { i ->
-            cameraRepository.capturePhoto("RRR_NIGHT_${i}_${System.currentTimeMillis()}").getOrThrow()
-        }
-
-        val keptUri = uris.first()
-        val extraUris = uris.drop(1)
-
-        // finally, not just sequential calls after the merge: if reading a
-        // bitmap or merging throws partway (an OutOfMemoryError holding up
-        // to 12 full-resolution frames at once — plus their aligned
-        // copies, see NightMerge's own memory note — was a real cause
-        // on-device), the rest of the burst must still get cleaned up —
-        // otherwise a failed merge leaves the whole burst sitting in the
-        // gallery instead of one result, which is worse than just losing
-        // the noise-reduction enhancement.
+        val captured = mutableListOf<Uri>()
+        var kept: Uri? = null
         try {
-            val exifOrientation = galleryRepository.readExifOrientation(keptUri)
-            val frames = uris.map { galleryRepository.readPhotoBitmap(it) }
-            val merged = NightMerge.merge(frames)
-            val finalPhoto = nightDenoiser?.denoise(merged) ?: merged
-            galleryRepository.overwritePhoto(keptUri, finalPhoto, exifOrientation, cameraRepository.config.value.jpegQuality)
+            repeat(count) { i ->
+                captured += cameraRepository.capturePendingPhoto("RRR_NIGHT_${i}_${System.currentTimeMillis()}").getOrThrow()
+            }
+            val reference = captured.first()
+            val exifOrientation = galleryRepository.readExifOrientation(reference)
+
+            // If decoding or merging fails (an OutOfMemoryError on large
+            // bursts was a real cause on-device), the reference frame is saved
+            // as it is — better than losing the shot.
+            val merged = stageOrNull("night merge") {
+                var width = 0
+                var height = 0
+                val framePixels = captured.map { uri ->
+                    val frame = galleryRepository.readPhotoBitmap(uri)
+                    width = frame.width
+                    height = frame.height
+                    NightMerge.pixelsOf(frame)
+                }
+                NightMerge.merge(framePixels, width, height)
+            }
+            if (merged != null) {
+                val denoised = nightDenoiser?.let { denoiser -> stageOrNull("night denoise") { denoiser.denoise(merged) } }
+                val finalPhoto = denoised ?: merged
+                galleryRepository.overwritePhoto(reference, finalPhoto, exifOrientation, cameraRepository.config.value.jpegQuality)
+                finalPhoto.recycle()
+                merged.recycle()
+            }
+            kept = reference
+            galleryRepository.publishOrDiscard(reference)
         } finally {
-            // Only the merged (first) shot is meant to land in the gallery
-            // — the rest of the burst was only ever input to the merge. If
-            // the merge above failed, keptUri still holds its original
-            // (single-frame, non-merged) capture, a reasonable fallback
-            // rather than nothing.
-            for (uri in extraUris) {
-                galleryRepository.deletePhoto(uri)
+            withContext(NonCancellable) {
+                captured.filter { it != kept }.forEach { galleryRepository.discard(it) }
             }
         }
-
-        galleryRepository.readPhoto(keptUri)
     }
 }

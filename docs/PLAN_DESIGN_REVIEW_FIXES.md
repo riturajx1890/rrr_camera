@@ -3,8 +3,9 @@
 Started 2026-10-15. Follows [WORKING_WITH_CLAUDE.md](WORKING_WITH_CLAUDE.md). Source: the external
 design review of docs 01–03 (18 findings), plus a read-only check of today's code against each one.
 
-Status: **Phase 0 and Phase 1 coded, unit-tested and committed. Waiting on the Phase 1 device
-checks before ticking any Phase 1 box.** Phases 2–5 are not started (each needs the previous gate).
+Status: **Phase 0 done. Phase 1 coded and committed; 113 unit tests pass and lint is clean of
+errors. No Phase 1 box is ticked until the device checklist below passes** (none of it has run on
+a phone yet). Phases 2–5 are not started (each needs the previous gate).
 
 ---
 
@@ -112,7 +113,10 @@ Each finding against today's code. "Design" = only a doc problem; "Code" = also 
 - API 24–28 path can't be checked on the vivo phone (it's newer). Needs an API 28 emulator (device check 8).
 
 ### Rollback
-Each step is its own commit on `main`. Revert the step's commit (`git revert <sha>`), rebuild, reinstall. No data migrations; the startup sweep only deletes pending rows / temp files this app created.
+Phase 0 and Phase 1 are one commit each on `main` (Phase 1's steps share the engine rewrite, so
+they don't revert separately). Revert the commit (`git revert <sha>`), rebuild, reinstall. No data
+migrations; the startup sweep only deletes pending rows / temp files this app created, and only
+ones older than the current process.
 
 ## Step 4 — What am I missing?
 - `GalleryScreen` reads the same MediaStore rows — pending rows are excluded by MediaStore by default, so nothing to change there.
@@ -135,9 +139,27 @@ Each step is its own commit on `main`. Revert the step's commit (`git revert <sh
 11. HDR with EV slider at +3 → three different exposures saved (check by eye / histogram).
 12. Cover the lens + Night + kill the app mid-processing (adb `am kill`) → relaunch → no leftover `RRR_` pending files.
 
+## Phase 1 — what was verified locally
+- Unit tests: 113 pass (88 existing + 25 new: `ModelHostTest` 6, `FrameMatcherTest` 6, `CaptureMathTest` 13).
+- Fails-before check: with the mutex removed from `ModelHost`, 2 of its 6 tests fail (overlap and
+  evict-while-in-use); restored, all pass. The `CaptureMathTest` regressions (EV steps, symmetric
+  clamp, SuperRes gate) encode values the old constants got wrong.
+- `lintDebug`: 0 errors. Lint flagged 3 new issues while this was built (unchecked `openCamera`
+  permission, `setIncludePending` API level) and they were fixed.
+- **Not verified:** anything that needs the Camera2 HAL, MediaStore or a real device — that's the
+  device checklist.
+
 ## Loose ends (not in this plan)
-- `CameraEngine.decodeUprightJpeg` decodes 16 MP for every frame; goes away with passthrough (Phase 4).
+- `decodeUprightJpeg` still decodes 16 MP for every frame (now off the camera thread); goes away with passthrough (Phase 4).
 - Flash ON/AUTO still has no precapture sequence (Phase 4.4).
+- HDR still waits a fixed 400 ms per bracket instead of watching `CONTROL_AE_STATE` (Phase 4.4).
+- Opens are serialised by the engine lock; three fast lens crossings cancel the stale opens in the
+  ViewModel, but a crossing that arrives mid-HAL-open waits for it (bounded by an 8 s open timeout).
+  The doc 02 controller (Phase 3) replaces this.
+- The camera thread is never quit; fine while the engine is Activity-scoped and touched once, owned
+  properly by the AppContainer in Phase 2.
+- `onTrimMemory` → `ModelHost.evict()` isn't wired yet (needs the AppContainer, Phase 2.1).
 
 ## Change log
-- 2026-10-15 — Plan written. Phase 0 done (doc 03 rev 2). Phase 1 steps 1.1–1.10 coded with unit tests; device checks pending.
+- 2026-10-15 — Plan written. Phase 0 done (doc 03 rev 2).
+- 2026-10-23 — Phase 1 steps 1.1–1.10 coded with unit tests; lint clean; device checks pending.

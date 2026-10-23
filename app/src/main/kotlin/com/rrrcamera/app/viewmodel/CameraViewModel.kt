@@ -24,12 +24,15 @@ import com.rrrcamera.app.domain.usecase.CapturePortraitUseCase
 import com.rrrcamera.app.domain.usecase.DetectSceneUseCase
 import com.rrrcamera.app.domain.usecase.SwitchLensUseCase
 import com.rrrcamera.app.profiles.BaseFilter
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -37,6 +40,7 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "CameraViewModel"
 private const val DEFAULT_NIGHT_FRAME_COUNT = 6
+private const val CAPTURE_FAILED_MESSAGE = "Photo couldn't be saved — try again"
 
 class CameraViewModel(
     private val cameraRepository: CameraRepository,
@@ -84,6 +88,38 @@ class CameraViewModel(
 
     private val _isCapturing = MutableStateFlow(false)
     val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
+
+    // Durable until dismissed (design doc 01 §4.4): a failed shot used to
+    // only reach logcat, so the user tapped the shutter and nothing happened.
+    private val _captureError = MutableStateFlow<String?>(null)
+    val captureError: StateFlow<String?> = _captureError.asStateFlow()
+
+    fun dismissCaptureError() {
+        _captureError.value = null
+    }
+
+    /**
+     * Runs one capture with the shutter blocked. isCapturing is reset in
+     * finally, so a cancelled or crashed capture can't leave the shutter dead.
+     */
+    private fun launchCapture(name: String, block: suspend () -> Unit) {
+        if (_isCapturing.value) return
+        _isCapturing.value = true
+        viewModelScope.launch {
+            try {
+                val delaySeconds = settings.value.timerSeconds
+                if (delaySeconds > 0) delay(delaySeconds * 1000L)
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "$name: failed", e)
+                _captureError.value = CAPTURE_FAILED_MESSAGE
+            } finally {
+                _isCapturing.value = false
+            }
+        }
+    }
 
     private val _lastCapturedPhoto = MutableStateFlow<MediaItem.Photo?>(null)
     val lastCapturedPhoto: StateFlow<MediaItem.Photo?> = _lastCapturedPhoto.asStateFlow()
@@ -166,13 +202,9 @@ class CameraViewModel(
     }
 
     fun capturePhoto(filter: BaseFilter?) {
-        if (_isCapturing.value) return
-        val delaySeconds = settings.value.timerSeconds
         val hdrMode = settings.value.hdrMode
-        Log.d(TAG, "capturePhoto: starting, filter=${filter?.id}, hdrMode=$hdrMode, timer=${delaySeconds}s")
-        viewModelScope.launch {
-            _isCapturing.value = true
-            if (delaySeconds > 0) delay(delaySeconds * 1000L)
+        Log.d(TAG, "capturePhoto: starting, filter=${filter?.id}, hdrMode=$hdrMode, timer=${settings.value.timerSeconds}s")
+        launchCapture("capturePhoto") {
             // HDR is a 3-shot bracket + fuse (CaptureHdrUseCase) with no
             // filter pass of its own yet — combining the two would mean
             // running FilterRenderer on the fused result too, which isn't
@@ -187,14 +219,10 @@ class CameraViewModel(
                 HdrMode.ON -> captureHdrUseCase()
                 HdrMode.AUTO -> captureAutoHdrUseCase(filter)
             }
-            result
-                .onSuccess { photo ->
-                    Log.i(TAG, "capturePhoto: success, uri=${photo.uri}")
-                    _lastCapturedPhoto.value = photo
-                    detectSceneAfterCapture(photo.uri)
-                }
-                .onFailure { error -> Log.e(TAG, "capturePhoto: failed", error) }
-            _isCapturing.value = false
+            val photo = result.getOrThrow()
+            Log.i(TAG, "capturePhoto: success, uri=${photo.uri}")
+            _lastCapturedPhoto.value = photo
+            detectSceneAfterCapture(photo.uri)
         }
     }
 
@@ -206,42 +234,26 @@ class CameraViewModel(
      * CapturePortraitUseCase), so there's nothing shared to unify.
      */
     fun capturePortraitPhoto() {
-        if (_isCapturing.value) return
-        val delaySeconds = settings.value.timerSeconds
         val intensity = _bokehIntensity.value
-        Log.d(TAG, "capturePortraitPhoto: starting, bokehIntensity=$intensity, timer=${delaySeconds}s")
-        viewModelScope.launch {
-            _isCapturing.value = true
-            if (delaySeconds > 0) delay(delaySeconds * 1000L)
-            capturePortraitUseCase(intensity)
-                .onSuccess { result ->
-                    Log.i(TAG, "capturePortraitPhoto: success, uri=${result.photo.uri}")
-                    _lastCapturedPhoto.value = result.photo
-                    _lastPortraitDepthPreview.value = result.depthPreview
-                    detectSceneAfterCapture(result.photo.uri)
-                }
-                .onFailure { error -> Log.e(TAG, "capturePortraitPhoto: failed", error) }
-            _isCapturing.value = false
+        Log.d(TAG, "capturePortraitPhoto: starting, bokehIntensity=$intensity, timer=${settings.value.timerSeconds}s")
+        launchCapture("capturePortraitPhoto") {
+            val result = capturePortraitUseCase(intensity).getOrThrow()
+            Log.i(TAG, "capturePortraitPhoto: success, uri=${result.photo.uri}")
+            _lastCapturedPhoto.value = result.photo
+            _lastPortraitDepthPreview.value = result.depthPreview
+            detectSceneAfterCapture(result.photo.uri)
         }
     }
 
     /** Separate from capturePhoto for the same reason as Portrait — Night's own parameter (frame count) doesn't apply anywhere else. */
     fun captureNightPhoto() {
-        if (_isCapturing.value) return
-        val delaySeconds = settings.value.timerSeconds
         val frameCount = _nightFrameCount.value
-        Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, timer=${delaySeconds}s")
-        viewModelScope.launch {
-            _isCapturing.value = true
-            if (delaySeconds > 0) delay(delaySeconds * 1000L)
-            captureNightUseCase(frameCount)
-                .onSuccess { photo ->
-                    Log.i(TAG, "captureNightPhoto: success, uri=${photo.uri}")
-                    _lastCapturedPhoto.value = photo
-                    detectSceneAfterCapture(photo.uri)
-                }
-                .onFailure { error -> Log.e(TAG, "captureNightPhoto: failed", error) }
-            _isCapturing.value = false
+        Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, timer=${settings.value.timerSeconds}s")
+        launchCapture("captureNightPhoto") {
+            val photo = captureNightUseCase(frameCount).getOrThrow()
+            Log.i(TAG, "captureNightPhoto: success, uri=${photo.uri}")
+            _lastCapturedPhoto.value = photo
+            detectSceneAfterCapture(photo.uri)
         }
     }
 
@@ -263,18 +275,25 @@ class CameraViewModel(
     // without Viewfinder re-running its LaunchedEffect.
     private var lastOpenArgs: Triple<SurfaceTexture, Int, Int>? = null
 
+    // The open in flight, if any. A newer open or a pause cancels it, so
+    // three quick lens crossings don't queue three full opens behind the
+    // engine's lifecycle lock — only the latest one runs.
+    private var openJob: Job? = null
+
     fun startCamera(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
         lastOpenArgs = Triple(surfaceTexture, previewWidth, previewHeight)
         val generation = openTracker.begin()
         _cameraOpenState.value = openTracker.state
-        viewModelScope.launch {
-            runCatching {
+        openJob?.cancel()
+        openJob = viewModelScope.launch {
+            try {
                 cameraRepository.bindPreview(surfaceTexture, previewWidth, previewHeight)
-            }.onSuccess {
                 Log.d(TAG, "startCamera: opened ok, mode=${cameraRepository.config.value.mode}")
                 openTracker.succeeded(generation)
-            }.onFailure { error ->
-                Log.e(TAG, "startCamera: failed to open camera", error)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "startCamera: failed to open camera", e)
                 openTracker.failed(generation)
             }
             _cameraOpenState.value = openTracker.state
@@ -287,11 +306,51 @@ class CameraViewModel(
         startCamera(texture, width, height)
     }
 
-    /** Closes the camera device — call on the app backgrounding. Raw Camera2 has no CameraX-style automatic lifecycle binding, so Viewfinder's own lifecycle observer calls this explicitly now. */
+    /**
+     * Closes the camera device — call on the app backgrounding. Raw Camera2
+     * has no CameraX-style automatic lifecycle binding, so Viewfinder's own
+     * lifecycle observer calls this explicitly now. Returns at once; the close
+     * (which first saves any recording) runs on the camera thread, never Main.
+     */
     fun pauseCamera() {
-        cameraRepository.pauseCamera()
+        closeCamera()
+    }
+
+    /**
+     * The TextureView's SurfaceTexture is going away. It is released only
+     * after the camera has closed: releasing a surface a session still
+     * targets gives HAL errors on some devices (design doc 02 §3.6).
+     */
+    fun releaseSurface(surfaceTexture: SurfaceTexture) {
+        if (lastOpenArgs?.first === surfaceTexture) lastOpenArgs = null
+        closeCamera { surfaceTexture.release() }
+    }
+
+    private fun closeCamera(afterClose: () -> Unit = {}) {
+        openJob?.cancel()
+        openJob = null
         openTracker.invalidate()
         _cameraOpenState.value = openTracker.state
+        viewModelScope.launch(NonCancellable) {
+            cameraRepository.pauseCamera()
+            afterClose()
+        }
+    }
+
+    init {
+        // Another app (or a device error) took an open camera. Before, this
+        // was dropped and the UI stayed "ready" on a frozen frame. Close
+        // (saving any recording) and show "tap to retry".
+        viewModelScope.launch {
+            cameraRepository.disconnects.drop(1).collect {
+                Log.w(TAG, "camera disconnected")
+                val generation = openTracker.begin()
+                openTracker.failed(generation)
+                _cameraOpenState.value = openTracker.state
+                openJob?.cancel()
+                cameraRepository.pauseCamera()
+            }
+        }
     }
 
     fun flipCamera() {
@@ -372,8 +431,10 @@ class CameraViewModel(
     /** Long-press AE/AF lock — real hardware lock (CameraEngine.lockFocusAt), not simulated. Only shown when the engine confirms it. Exact on-screen ring position is Viewfinder's own Compose-local state, same pattern as the plain tap-focus ring. */
     fun lockFocusAt(x: Float, y: Float) {
         Log.d(TAG, "lockFocusAt")
-        val locked = cameraRepository.lockFocusAt(x, y)
-        focusState.update { it.onLockResult(locked) }
+        viewModelScope.launch {
+            val locked = cameraRepository.lockFocusAt(x, y)
+            focusState.update { it.onLockResult(locked) }
+        }
     }
 
     fun unlockFocus() {

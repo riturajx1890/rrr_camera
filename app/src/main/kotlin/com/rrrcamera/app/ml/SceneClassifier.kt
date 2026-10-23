@@ -54,9 +54,10 @@ internal const val CLASSIFICATION_CONFIDENCE_THRESHOLD = 0.35f
  * Not a live/continuous check — see DetectSceneUseCase for why (CameraX
  * surface-count limits on lower-tier hardware).
  */
-class SceneClassifier(context: Context) {
-    private val interpreter = MlEngine.loadInterpreter(context, MODEL_ASSET)
-    private val labels = context.assets.open(LABELS_ASSET).bufferedReader().readLines()
+class SceneClassifier(context: Context, numThreads: Int) {
+    // Loaded on first use, one inference at a time — see ModelHost.
+    private val model = ModelHost { MlEngine.loadInterpreter(context.applicationContext, MODEL_ASSET, numThreads) }
+    private val labels by lazy { context.applicationContext.assets.open(LABELS_ASSET).bufferedReader().use { it.readLines() } }
 
     suspend fun detectScene(photo: Bitmap, personMaskCoverage: Float): SceneType = withContext(Dispatchers.Default) {
         val luma = averageLuma(photo)
@@ -72,14 +73,14 @@ class SceneClassifier(context: Context) {
         result
     }
 
-    private fun topLabel(photo: Bitmap): Pair<String, Float> {
+    private suspend fun topLabel(photo: Bitmap): Pair<String, Float> {
         val resized = Bitmap.createScaledBitmap(photo, INPUT_SIZE, INPUT_SIZE, true)
         val inputBuffer = bitmapToInputBuffer(resized)
         val outputBuffer = ByteBuffer
             .allocateDirect(labels.size * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
 
-        interpreter.run(inputBuffer, outputBuffer)
+        model.lease { it.run(inputBuffer, outputBuffer) }
         outputBuffer.rewind()
 
         var bestIndex = -1
@@ -118,9 +119,7 @@ class SceneClassifier(context: Context) {
         return buffer
     }
 
-    fun close() {
-        interpreter.close()
-    }
+    suspend fun close() = model.evict()
 
     companion object {
         // Real, verified ImageNet-1000 label strings — checked against the

@@ -27,8 +27,11 @@ private const val INPUT_SIZE = 256
  * photo. Resizing/compositing against a real capture is DepthEstimator's
  * and CapturePortraitUseCase's job (Step 27), not this engine's.
  */
-class SegmentationEngine(context: Context) {
-    private val interpreter = MlEngine.loadInterpreter(context, MODEL_ASSET)
+class SegmentationEngine(context: Context, numThreads: Int) {
+    // Shared by Portrait and scene detection, which can overlap (scene
+    // detection runs in the background after every shot) — ModelHost
+    // serialises them, since an Interpreter isn't safe for concurrent run().
+    private val model = ModelHost { MlEngine.loadInterpreter(context.applicationContext, MODEL_ASSET, numThreads) }
 
     /** Returns a 256x256 FloatArray, row-major, one person-confidence value (0..1) per pixel. */
     suspend fun segment(input: Bitmap): FloatArray = withContext(Dispatchers.Default) {
@@ -38,7 +41,7 @@ class SegmentationEngine(context: Context) {
             .allocateDirect(INPUT_SIZE * INPUT_SIZE * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
 
-        interpreter.run(inputBuffer, outputBuffer)
+        model.lease { it.run(inputBuffer, outputBuffer) }
 
         outputBuffer.rewind()
         val mask = FloatArray(INPUT_SIZE * INPUT_SIZE)
@@ -72,7 +75,5 @@ class SegmentationEngine(context: Context) {
         return buffer
     }
 
-    fun close() {
-        interpreter.close()
-    }
+    suspend fun close() = model.evict()
 }

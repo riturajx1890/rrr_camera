@@ -2,6 +2,8 @@ package com.rrrcamera.app.camera
 
 import android.graphics.Bitmap
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // Both in downsampled-proxy pixels, not full-resolution pixels — see the
 // class doc for why. Kept small deliberately: the search cost is
@@ -42,35 +44,29 @@ private const val ALIGN_DOWNSAMPLE = 8
 object NightMerge {
 
     /**
-     * Recycles every bitmap in [frames] once its pixels are copied out —
-     * callers must not use them afterward. Holding N full-resolution
-     * frames simultaneously (plus the caller's own copies before this
-     * call) was a real OutOfMemoryError source on-device for larger burst
-     * counts; freeing each one immediately after extracting its IntArray
-     * meaningfully lowers the peak.
+     * Takes pixel arrays, not bitmaps: the caller decodes one frame at a
+     * time and copies it out (see [pixelsOf]), so N full-resolution bitmaps
+     * are never alive at once — decoding the whole burst first was a real
+     * OutOfMemoryError source on-device. Runs on Default: a 16 MP merge is
+     * seconds of CPU and used to run on Main (design doc 03 P1).
      */
-    fun merge(frames: List<Bitmap>): Bitmap {
-        require(frames.size >= 2) { "Night merge needs at least 2 frames, got ${frames.size}" }
-        val width = frames[0].width
-        val height = frames[0].height
-        for (frame in frames) {
-            require(frame.width == width && frame.height == height) {
-                "All night-merge frames must share the same dimensions"
-            }
-        }
-
-        val framePixels = frames.map { frame ->
-            val pixels = IntArray(width * height)
-            frame.getPixels(pixels, 0, width, 0, 0, width, height)
-            frame.recycle()
-            pixels
-        }
+    suspend fun merge(framePixels: List<IntArray>, width: Int, height: Int): Bitmap = withContext(Dispatchers.Default) {
+        require(framePixels.size >= 2) { "Night merge needs at least 2 frames, got ${framePixels.size}" }
+        require(framePixels.all { it.size == width * height }) { "All night-merge frames must share the same dimensions" }
 
         val merged = mergePixels(framePixels, width, height)
 
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         output.setPixels(merged, 0, width, 0, 0, width, height)
-        return output
+        output
+    }
+
+    /** Copies [frame]'s pixels out and recycles it. */
+    fun pixelsOf(frame: Bitmap): IntArray {
+        val pixels = IntArray(frame.width * frame.height)
+        frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
+        frame.recycle()
+        return pixels
     }
 
     /**

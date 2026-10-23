@@ -2,6 +2,8 @@ package com.rrrcamera.app.data.repository
 
 import android.graphics.SurfaceTexture
 import android.net.Uri
+import com.rrrcamera.app.camera.RecordingEvent
+import com.rrrcamera.app.camera.RecordingResult
 import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
@@ -14,14 +16,33 @@ interface CameraRepository {
 
     suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int)
 
-    /** Closes the camera device — call on the app backgrounding (ON_PAUSE). Raw Camera2 has no CameraX-style automatic lifecycle binding, so this is now explicit; see Viewfinder's lifecycle observer. */
-    fun pauseCamera()
+    /**
+     * Closes the camera device — call on the app backgrounding (ON_PAUSE).
+     * Raw Camera2 has no CameraX-style automatic lifecycle binding, so this
+     * is now explicit; see Viewfinder's lifecycle observer. An active
+     * recording is stopped and saved first. Completes once the device is closed.
+     */
+    suspend fun pauseCamera()
 
-    suspend fun capturePhoto(displayName: String): Result<Uri>
+    /**
+     * Takes one still and writes it as a PENDING photo (not visible in any
+     * gallery yet). The caller must publish or delete it — see
+     * GalleryRepository.createPendingPhoto.
+     */
+    suspend fun capturePendingPhoto(displayName: String): Result<Uri>
 
-    /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off these two calls instead. */
+    /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off [isRecording] instead. */
     suspend fun startVideoRecording(): Result<Unit>
-    suspend fun stopVideoRecording(): Result<Uri?>
+    suspend fun stopVideoRecording(): Result<RecordingResult>
+
+    /** The engine's own recording state — the only source of "recording" for the UI, so it can't stay stuck after a forced stop. */
+    val isRecording: StateFlow<Boolean>
+
+    /** Every finished recording, including ones stopped by backgrounding, a lens change or a disconnect. */
+    val recordingResults: StateFlow<RecordingEvent?>
+
+    /** Bumped when an open session is lost (another app took the camera, or a device error). */
+    val disconnects: StateFlow<Int>
 
     fun setMode(mode: CaptureMode)
     fun switchLens(lens: Lens)
@@ -42,7 +63,7 @@ interface CameraRepository {
     fun focusAt(x: Float, y: Float)
 
     /** Long-press AE/AF lock — real hardware lock, not simulated. Returns false if nothing was locked (fixed-focus camera, no open session, request failed). */
-    fun lockFocusAt(x: Float, y: Float): Boolean
+    suspend fun lockFocusAt(x: Float, y: Float): Boolean
     fun unlockFocus()
 
     /** Manual focus distance in diopters; negative reverts to continuous AF. Not wired to any UI yet (Stage 2). */

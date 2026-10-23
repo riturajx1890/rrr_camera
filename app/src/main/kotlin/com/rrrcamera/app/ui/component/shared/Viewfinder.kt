@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.viewmodel.CameraViewModel
 
@@ -59,9 +60,12 @@ fun Viewfinder(
                     viewSize = IntSize(width, height)
                 }
 
+                // false = we release it, not the TextureView: only after the
+                // camera session that draws into it has closed (design doc 02 §3.6).
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                     surfaceTexture = null
-                    return true
+                    cameraViewModel.releaseSurface(st)
+                    return false
                 }
 
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
@@ -69,22 +73,22 @@ fun Viewfinder(
         }
     }
 
-    // Re-keyed on everything CameraEngine.open needs: which physical camera
-    // (lens/activeCameraId), mode (different session shape for video), video
-    // quality/fps/stabilization (baked into the session at open time), and
-    // jpegQuality (still capture-time knob, but also worth an open() refresh
-    // for a settings-value round-trip guarantee — cheap since it's the same
-    // path).
+    // Re-keyed only on what changes the session CameraEngine.open builds:
+    // which physical camera (lens/activeCameraId), mode (different session
+    // shape for video), and — in Video mode only — fps/stabilization, which
+    // are baked into the preview request. jpegQuality is a still-request
+    // setting and video quality is read when recording starts, so neither
+    // needs a reopen (before, the first settings emission at cold start
+    // reopened the camera a second time; design doc 02 L1).
+    val isVideo = config.mode == CaptureMode.VIDEO
     LaunchedEffect(
         lifecycleOwner,
         surfaceTexture,
         resumeTrigger,
         config.lens,
         config.mode,
-        config.videoQuality,
-        config.videoFps,
-        config.stabilizationEnabled,
-        config.jpegQuality,
+        if (isVideo) config.videoFps else null,
+        if (isVideo) config.stabilizationEnabled else null,
         config.activeCameraId
     ) {
         val texture = surfaceTexture ?: return@LaunchedEffect

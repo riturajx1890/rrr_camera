@@ -47,7 +47,9 @@ fun GalleryThumbnail(
     lastMediaUri: Uri?,
     isProcessing: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** False while a capture or recording is running: leaving the screen then closes the camera mid-shot. */
+    enabled: Boolean = true
 ) {
     val context = LocalContext.current
     val thumbnail by produceState<Bitmap?>(initialValue = null, key1 = lastMediaUri) {
@@ -61,7 +63,7 @@ fun GalleryThumbnail(
     }
 
     Box(
-        modifier = modifier.size(48.dp).clickable(onClick = onClick),
+        modifier = modifier.size(48.dp).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         val bitmap = thumbnail

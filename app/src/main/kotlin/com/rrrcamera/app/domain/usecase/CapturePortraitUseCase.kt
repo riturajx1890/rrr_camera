@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 private const val ML_MODEL_SIZE = 256
 
-data class PortraitCaptureResult(val photo: MediaItem.Photo, val depthPreview: Bitmap)
+/** [depthPreview] is null when the ML stages failed and the photo was saved without blur. */
+data class PortraitCaptureResult(val photo: MediaItem.Photo, val depthPreview: Bitmap?)
 
 /**
  * Combines Step 26's segmentation mask and Step 27's depth map into a
@@ -38,18 +39,31 @@ class CapturePortraitUseCase(
      */
     suspend operator fun invoke(bokehIntensity: Float = 1f): Result<PortraitCaptureResult> = runCatching {
         val displayName = "RRR_PORTRAIT_${System.currentTimeMillis()}"
-        val uri = cameraRepository.capturePhoto(displayName).getOrThrow()
+        val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
+        try {
+            val exifOrientation = galleryRepository.readExifOrientation(uri)
+            val original = galleryRepository.readPhotoBitmap(uri)
 
-        val exifOrientation = galleryRepository.readExifOrientation(uri)
-        val original = galleryRepository.readPhotoBitmap(uri)
-
-        val mask = segmentationEngine.segment(original)
-        val depth = depthEstimator.estimateDepth(original)
-        val blurred = process(original, mask, depth, bokehIntensity)
-
-        galleryRepository.overwritePhoto(uri, blurred, exifOrientation, cameraRepository.config.value.jpegQuality)
-        val photo = galleryRepository.readPhoto(uri)
-        PortraitCaptureResult(photo, depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE))
+            // If a model or the blur fails (OOM included), the plain photo is
+            // saved — the fallback rule in design doc 03 §3.3.
+            val result = stageOrNull("portrait") {
+                val mask = segmentationEngine.segment(original)
+                val depth = depthEstimator.estimateDepth(original)
+                process(original, mask, depth, bokehIntensity) to depth
+            }
+            var depthPreview: Bitmap? = null
+            if (result != null) {
+                val (blurred, depth) = result
+                galleryRepository.overwritePhoto(uri, blurred, exifOrientation, cameraRepository.config.value.jpegQuality)
+                blurred.recycle()
+                depthPreview = depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE)
+            }
+            original.recycle()
+            PortraitCaptureResult(galleryRepository.publishOrDiscard(uri), depthPreview)
+        } catch (e: Throwable) {
+            galleryRepository.discard(uri)
+            throw e
+        }
     }
 
     /** Lower-level helper for processing an already-obtained bitmap directly, without going through a camera capture. */
@@ -59,14 +73,16 @@ class CapturePortraitUseCase(
         process(photo, mask, depth, bokehIntensity)
     }
 
-    private fun process(photo: Bitmap, mask: FloatArray, depth: FloatArray, bokehIntensity: Float): Bitmap {
+    // Seconds of CPU on a 16 MP photo — always on Default, never the
+    // caller's thread (this used to run on Main; design doc 03 P1).
+    private suspend fun process(photo: Bitmap, mask: FloatArray, depth: FloatArray, bokehIntensity: Float): Bitmap = withContext(Dispatchers.Default) {
         val blurAmount = computeBlurAmount(mask, depth).scaledBy(bokehIntensity)
         // Step 28: never blur skin-classified pixels, so the blur pass
         // can't bleed background color onto the subject's actual tone at
         // the mask's soft edges (hair, jaw).
         SkinToneCorrection.protectSkinFromBlur(photo, mask, blurAmount, ML_MODEL_SIZE, ML_MODEL_SIZE)
         SkinToneCorrection.logSkinToneReading(photo, mask, ML_MODEL_SIZE, ML_MODEL_SIZE)
-        return BokehBlur.apply(photo, blurAmount, maskWidth = ML_MODEL_SIZE, maskHeight = ML_MODEL_SIZE)
+        BokehBlur.apply(photo, blurAmount, maskWidth = ML_MODEL_SIZE, maskHeight = ML_MODEL_SIZE)
     }
 
     private fun FloatArray.scaledBy(factor: Float): FloatArray =

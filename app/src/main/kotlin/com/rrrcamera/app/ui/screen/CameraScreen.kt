@@ -113,6 +113,10 @@ fun CameraScreen(
     val focusDistance by cameraViewModel.focusDistance.collectAsStateWithLifecycle()
     val isCameraReady by cameraViewModel.isCameraReady.collectAsStateWithLifecycle()
     val cameraOpenFailed by cameraViewModel.cameraOpenFailed.collectAsStateWithLifecycle()
+    val captureError by cameraViewModel.captureError.collectAsStateWithLifecycle()
+    val recordingError by videoViewModel.recordingError.collectAsStateWithLifecycle()
+    // Flip, mode switch and gallery would tear the session down mid-shot or mid-recording.
+    val isBusy = isCapturing || isRecording
 
     val lastMedia = remember(lastCapturedPhoto, lastRecordedVideo) {
         val photo = lastCapturedPhoto
@@ -238,6 +242,8 @@ fun CameraScreen(
                     isCameraReady = isCameraReady,
                     cameraOpenFailed = cameraOpenFailed,
                     onRetryCamera = cameraViewModel::retryCamera,
+                    errorMessage = captureError ?: recordingError,
+                    onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
                     focusTapOffset = focusTapOffset,
                     lockedFocusOffset = lockedFocusOffset,
                     onFocusRingFinished = { focusTapOffset = null },
@@ -301,7 +307,7 @@ fun CameraScreen(
                     ModeBar(
                         selectedMode = config.mode,
                         onModeSelected = cameraViewModel::selectMode,
-                        isRecording = isRecording,
+                        isLocked = isBusy,
                         modifier = Modifier.padding(bottom = 16.dp)
                     )
                     Row(
@@ -311,13 +317,13 @@ fun CameraScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = false, onClick = onNavigateToGallery)
+                        GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = false, onClick = onNavigateToGallery, enabled = !isBusy)
                         VideoShutter(
                             onStartRecording = videoViewModel::startRecording,
                             onStopRecording = videoViewModel::stopRecording,
                             isRecording = isRecording
                         )
-                        FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isRecording)
+                        FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
                     }
                 }
             }
@@ -392,6 +398,8 @@ fun CameraScreen(
                 isCameraReady = isCameraReady,
                 cameraOpenFailed = cameraOpenFailed,
                 onRetryCamera = cameraViewModel::retryCamera,
+                errorMessage = captureError ?: recordingError,
+                onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
                 focusTapOffset = focusTapOffset,
                 lockedFocusOffset = lockedFocusOffset,
                 onFocusRingFinished = { focusTapOffset = null },
@@ -452,7 +460,7 @@ fun CameraScreen(
             ModeBar(
                 selectedMode = config.mode,
                 onModeSelected = cameraViewModel::selectMode,
-                isRecording = isRecording
+                isLocked = isBusy
             )
             Row(
                 modifier = Modifier
@@ -461,7 +469,7 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery)
+                GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery, enabled = !isBusy)
                 when (config.mode) {
                     CaptureMode.PORTRAIT -> PortraitShutter(
                         onCapture = cameraViewModel::capturePortraitPhoto,
@@ -476,7 +484,7 @@ fun CameraScreen(
                         isCapturing = isCapturing
                     )
                 }
-                FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isRecording)
+                FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
             }
         }
     }
@@ -493,6 +501,9 @@ private fun BoxScope.ViewfinderOverlayContent(
     isCameraReady: Boolean,
     cameraOpenFailed: Boolean,
     onRetryCamera: () -> Unit,
+    /** Last capture/recording failure, shown until tapped away — it's durable state, so it isn't lost if it happened while nobody was looking. */
+    errorMessage: String?,
+    onDismissError: () -> Unit,
     focusTapOffset: Offset?,
     lockedFocusOffset: Offset?,
     onFocusRingFinished: () -> Unit,
@@ -518,6 +529,20 @@ private fun BoxScope.ViewfinderOverlayContent(
     }
     if (isFocusLocked) {
         AeAfLockBadge(modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset))
+    }
+
+    if (errorMessage != null) {
+        Text(
+            text = errorMessage,
+            color = Color.White,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topInset + 36.dp, start = 16.dp, end = 16.dp)
+                .background(Color.Black.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .clickable(onClick = onDismissError)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        )
     }
 
     if (showZoomBar) {

@@ -7,6 +7,9 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import com.rrrcamera.app.camera.CameraEngine
 import com.rrrcamera.app.camera.LensDetector
+import com.rrrcamera.app.camera.RecordingEvent
+import com.rrrcamera.app.camera.RecordingResult
+import com.rrrcamera.app.camera.decodeUprightJpeg
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.core.utils.Resolution
@@ -15,10 +18,12 @@ import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.data.model.VideoQuality
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM_RATIO = 10f
 
@@ -103,15 +108,26 @@ class CameraRepositoryImpl(
         }
     }
 
-    override fun pauseCamera() {
-        cameraEngine.close()
+    override val isRecording: StateFlow<Boolean> = cameraEngine.isRecording
+    override val recordingResults: StateFlow<RecordingEvent?> = cameraEngine.recordingResults
+    override val disconnects: StateFlow<Int> = cameraEngine.disconnects
+
+    override suspend fun pauseCamera() {
         openedCameraId = null
         _sessionGeneration.update { it + 1 }
+        cameraEngine.close()
     }
 
-    override suspend fun capturePhoto(displayName: String): Result<Uri> = runCatching {
-        val bitmap = cameraEngine.captureSingleFrame()
-        galleryRepository.writeNewPhoto(displayName, bitmap, _config.value.jpegQuality)
+    override suspend fun capturePendingPhoto(displayName: String): Result<Uri> = runCatching {
+        val jpeg = cameraEngine.captureStill()
+        // Decoded here on Default, not on the camera thread (doc 03 P6).
+        val bitmap = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
+            ?: error("Could not decode captured JPEG")
+        try {
+            galleryRepository.createPendingPhoto(displayName, bitmap, _config.value.jpegQuality)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     // Both video calls rebuild the capture session (TEMPLATE_RECORD and back),
@@ -129,7 +145,7 @@ class CameraRepositoryImpl(
         )
     }
 
-    override suspend fun stopVideoRecording(): Result<Uri?> = runCatching {
+    override suspend fun stopVideoRecording(): Result<RecordingResult> = runCatching {
         _sessionGeneration.update { it + 1 }
         cameraEngine.stopVideoRecording(_config.value.mode, _config.value.videoFps, _config.value.stabilizationEnabled)
     }
@@ -199,7 +215,7 @@ class CameraRepositoryImpl(
         cameraEngine.focusAt(x, y)
     }
 
-    override fun lockFocusAt(x: Float, y: Float): Boolean =
+    override suspend fun lockFocusAt(x: Float, y: Float): Boolean =
         cameraEngine.lockFocusAt(x, y)
 
     override fun unlockFocus() {

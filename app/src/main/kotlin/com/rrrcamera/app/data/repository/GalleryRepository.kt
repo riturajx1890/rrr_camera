@@ -5,13 +5,27 @@ import android.net.Uri
 import com.rrrcamera.app.data.model.MediaItem
 
 interface GalleryRepository {
-    /** Inserts a new MediaStore image entry and writes [bitmap] into it at [jpegQuality] — the raw-Camera2 engine hands back a decoded Bitmap, not a CameraX-managed Uri, so the repository layer owns the MediaStore write itself now. */
-    suspend fun writeNewPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri
+    /**
+     * Writes [bitmap] as a new photo that is NOT visible in any gallery yet —
+     * a pending MediaStore row on API 29+, an app-private file on API 24–28.
+     * Every pending photo must end in [publishPhoto] or [deletePhoto]; the
+     * startup sweep removes any a dead process left behind. Readable,
+     * overwritable and deletable by this app like a published one.
+     */
+    suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri
+
+    /** Makes a pending photo visible. Returns its final Uri, which differs from [pending] on API 24–28. */
+    suspend fun publishPhoto(pending: Uri): Uri
+
     suspend fun readPhoto(uri: Uri): MediaItem.Photo
     suspend fun readVideo(uri: Uri): MediaItem.Video
-    suspend fun readPhotoBitmap(uri: Uri): Bitmap
+
+    /** Decodes the photo. With [minShortSide] > 0, decodes at the largest power-of-two reduction that keeps the short side ≥ [minShortSide] — for proxies, which don't need 16 MP. */
+    suspend fun readPhotoBitmap(uri: Uri, minShortSide: Int = 0): Bitmap
     suspend fun readExifOrientation(uri: Uri): Int
     suspend fun overwritePhoto(uri: Uri, bitmap: Bitmap, exifOrientation: Int, jpegQuality: Int)
+
+    /** Deletes a published or pending photo. Safe to call twice. */
     suspend fun deletePhoto(uri: Uri)
 
     /**

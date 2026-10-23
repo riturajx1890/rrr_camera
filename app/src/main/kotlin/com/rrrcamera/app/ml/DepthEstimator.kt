@@ -44,16 +44,12 @@ private const val INPUT_SIZE = 256
  * same reason — sources disagreed on whether it's single-channel
  * (256x256x1) or replicates depth across 3 channels (256x256x3).
  */
-class DepthEstimator(context: Context) {
-    private val interpreter = MlEngine.loadInterpreter(context, MODEL_ASSET)
-    private val outputChannels: Int
-
-    init {
-        val outputShape = interpreter.getOutputTensor(0).shape()
-        // [1, height, width, channels] has 4 entries; anything else (e.g.
-        // [1, height, width]) means channels is implicitly 1.
-        outputChannels = if (outputShape.size == 4) outputShape[3] else 1
-        Log.d(TAG, "MiDaS output shape=${outputShape.joinToString()}, channels=$outputChannels")
+class DepthEstimator(context: Context, numThreads: Int) {
+    // Loaded on first use, one inference at a time — see ModelHost.
+    private val model = ModelHost {
+        MlEngine.loadInterpreter(context.applicationContext, MODEL_ASSET, numThreads).also {
+            Log.d(TAG, "MiDaS output shape=${it.getOutputTensor(0).shape().joinToString()}")
+        }
     }
 
     /**
@@ -65,22 +61,28 @@ class DepthEstimator(context: Context) {
     suspend fun estimateDepth(input: Bitmap): FloatArray = withContext(Dispatchers.Default) {
         val resized = Bitmap.createScaledBitmap(input, INPUT_SIZE, INPUT_SIZE, true)
         val inputBuffer = bitmapToInputBuffer(resized)
-        val outputBuffer = ByteBuffer
-            .allocateDirect(INPUT_SIZE * INPUT_SIZE * outputChannels * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder())
+        model.lease { interpreter ->
+            val outputShape = interpreter.getOutputTensor(0).shape()
+            // [1, height, width, channels] has 4 entries; anything else (e.g.
+            // [1, height, width]) means channels is implicitly 1.
+            val outputChannels = if (outputShape.size == 4) outputShape[3] else 1
+            val outputBuffer = ByteBuffer
+                .allocateDirect(INPUT_SIZE * INPUT_SIZE * outputChannels * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
 
-        interpreter.run(inputBuffer, outputBuffer)
+            interpreter.run(inputBuffer, outputBuffer)
 
-        outputBuffer.rewind()
-        val depth = FloatArray(INPUT_SIZE * INPUT_SIZE)
-        for (i in depth.indices) {
-            // Channel 0 only. If the model replicates depth across
-            // channels they're identical; if it's multi-channel for some
-            // other undocumented reason, channel 0 is still the most
-            // defensible single value without more specific documentation.
-            depth[i] = outputBuffer.getFloat(i * outputChannels * Float.SIZE_BYTES)
+            outputBuffer.rewind()
+            val depth = FloatArray(INPUT_SIZE * INPUT_SIZE)
+            for (i in depth.indices) {
+                // Channel 0 only. If the model replicates depth across
+                // channels they're identical; if it's multi-channel for some
+                // other undocumented reason, channel 0 is still the most
+                // defensible single value without more specific documentation.
+                depth[i] = outputBuffer.getFloat(i * outputChannels * Float.SIZE_BYTES)
+            }
+            depth
         }
-        depth
     }
 
     private fun bitmapToInputBuffer(bitmap: Bitmap): ByteBuffer {
@@ -98,7 +100,5 @@ class DepthEstimator(context: Context) {
         return buffer
     }
 
-    fun close() {
-        interpreter.close()
-    }
+    suspend fun close() = model.evict()
 }

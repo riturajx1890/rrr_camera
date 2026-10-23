@@ -1,6 +1,8 @@
 package com.rrrcamera.app.camera
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
@@ -28,7 +30,18 @@ import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CameraEngine"
 private const val MAX_JPEG_PIXELS = 16_000_000L
@@ -36,6 +49,14 @@ private const val DEFAULT_PREVIEW_WIDTH = 1440
 private const val DEFAULT_PREVIEW_HEIGHT = 1080
 private const val MAX_ZOOM_RATIO = 10f
 private const val AE_LOCK_FALLBACK_MS = 1500L
+
+// A HAL that never calls back must not hold the lifecycle lock forever.
+private const val OPEN_TIMEOUT_MS = 8_000L
+
+// Per still frame, from submit to image. Generous: flash + long exposures
+// in the dark take ~1-2 s on some phones. Before this there was no timeout,
+// and a frame that never arrived left the shutter dead until restart.
+private const val STILL_CAPTURE_TIMEOUT_MS = 4_000L
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -49,6 +70,9 @@ data class CameraOpenInfo(
     val previewHeight: Int
 )
 
+/** A finished recording. [seq] makes two equal results (e.g. two too-short clips) distinct for StateFlow collectors. */
+data class RecordingEvent(val seq: Long, val result: RecordingResult)
+
 /**
  * Raw Camera2 camera engine — replaces the earlier CameraX-based
  * implementation. Ported from this project's sibling Flutter app's already
@@ -61,12 +85,34 @@ data class CameraOpenInfo(
  * caller (CameraRepositoryImpl / CameraViewModel) is responsible for calling
  * [close] when the app backgrounds and re-opening on resume; see
  * Viewfinder's lifecycle handling.
+ *
+ * Threading (design docs 02 §3.4, 04 §4):
+ * - Every Camera2 call, callback and engine field lives on ONE long-lived
+ *   camera thread. Public controls post to it; suspend calls switch to it.
+ *   Before, setters ran on Main while callbacks wrote the same fields on a
+ *   HandlerThread recreated (and join()ed on Main) for every open.
+ * - Lifecycle calls — open, close, still capture, recording start/stop — are
+ *   serialised by [lifecycleMutex], so a close can't interleave with an open
+ *   or land between a frame's request and its image.
+ * - Anything that tears the session down finishes an active recording first
+ *   (stop, then publish on IO), so backgrounding, a lens crossing or a
+ *   disconnect saves the clip instead of losing it.
+ *
+ * The camera thread is never quit: the engine lives as long as its owner
+ * (the Activity graph today, the AppContainer later — doc 04 §2).
  */
 class CameraEngine(private val context: Context) {
 
+    private val cameraThread = HandlerThread("CameraEngine").apply { start() }
+    private val cameraHandler = Handler(cameraThread.looper)
+    private val cameraDispatcher = cameraHandler.asCoroutineDispatcher("camera")
+    private val lifecycleMutex = Mutex()
+
+    // ── Camera-thread state ──────────────────────────────────────────────
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
+    private var frameMatcher = FrameMatcher()
     private var previewRequestBuilder: CaptureRequest.Builder? = null
     private var previewSurface: Surface? = null
 
@@ -84,11 +130,23 @@ class CameraEngine(private val context: Context) {
     private var currentExposureCompensation: Int = 0
     private var currentZoomRatio: Float = 1f
 
-    private var backgroundThread: HandlerThread? = null
-    private var backgroundHandler: Handler? = null
     private var afRevertRunnable: Runnable? = null
 
+    // Touched only while holding lifecycleMutex.
     private val videoRecorder by lazy { VideoRecorder(context) }
+    private var recordingSeq = 0L
+
+    private val _isRecording = MutableStateFlow(false)
+    /** True from a successful [startVideoRecording] until the clip is finalised — the only source of "recording" for the UI. */
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    private val _recordingResults = MutableStateFlow<RecordingEvent?>(null)
+    /** Every finished recording, whoever stopped it (the user, a close, a disconnect). */
+    val recordingResults: StateFlow<RecordingEvent?> = _recordingResults.asStateFlow()
+
+    private val _disconnects = MutableStateFlow(0)
+    /** Bumped when an OPEN session is lost (another app took the camera, or a device error). */
+    val disconnects: StateFlow<Int> = _disconnects.asStateFlow()
 
     // Real bug this fixes, found via on-device logcat: Compose's Viewfinder
     // re-runs its camera-open LaunchedEffect whenever CameraConfig changes,
@@ -111,6 +169,11 @@ class CameraEngine(private val context: Context) {
     // close — so a late AF-locked callback can't re-lock exposure after.
     private val aeLockToken = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** Runs [block] on the camera thread, after anything already queued there. */
+    private inline fun onCamera(crossinline block: () -> Unit) {
+        cameraHandler.post { block() }
+    }
+
     /**
      * Opens [cameraId] and starts the preview session on [surfaceTexture].
      * Only resumes once the repeating preview request has actually started
@@ -127,6 +190,29 @@ class CameraEngine(private val context: Context) {
         surfaceTexture: SurfaceTexture,
         previewViewWidth: Int,
         previewViewHeight: Int
+    ): CameraOpenInfo = lifecycleMutex.withLock {
+        finishRecordingLocked()
+        withContext(cameraDispatcher) {
+            try {
+                withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+                    openOnCameraThread(cameraId, mode, flashMode, jpegQuality, videoFps, stabilizationEnabled, surfaceTexture)
+                } ?: error("Camera open timed out")
+            } catch (e: Throwable) {
+                // Cancelled, timed out or failed: nothing half-open may survive.
+                closeInternal()
+                throw e
+            }
+        }
+    }
+
+    private suspend fun openOnCameraThread(
+        cameraId: String,
+        mode: CaptureMode,
+        flashMode: FlashMode,
+        jpegQuality: Int,
+        videoFps: Int,
+        stabilizationEnabled: Boolean,
+        surfaceTexture: SurfaceTexture
     ): CameraOpenInfo = suspendCancellableCoroutine { continuation ->
         closeInternal()
         val myGeneration = openGeneration.incrementAndGet()
@@ -136,7 +222,6 @@ class CameraEngine(private val context: Context) {
         currentExposureCompensation = 0
         currentZoomRatio = 1f
 
-        startBackgroundThread()
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
         try {
@@ -175,6 +260,22 @@ class CameraEngine(private val context: Context) {
 
             val reader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 3)
             imageReader = reader
+            // One permanent listener per session (design doc 03 §3.2.3): every
+            // Image is closed straight away and its bytes handed to the
+            // matcher, so a late image from a timed-out shot can neither fill
+            // the reader's queue nor reach the next shot.
+            val matcher = FrameMatcher().also { frameMatcher = it }
+            reader.setOnImageAvailableListener({ r ->
+                val image = runCatching { r.acquireNextImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                try {
+                    val buffer = image.planes[0].buffer
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+                    matcher.onImage(image.timestamp, bytes)
+                } finally {
+                    image.close()
+                }
+            }, cameraHandler)
 
             surfaceTexture.setDefaultBufferSize(chosenPreviewWidth, chosenPreviewHeight)
             val surface = Surface(surfaceTexture).also { previewSurface = it }
@@ -185,6 +286,12 @@ class CameraEngine(private val context: Context) {
                     "preview=${chosenPreviewWidth}x${chosenPreviewHeight} jpeg=${jpegSize.width}x${jpegSize.height}"
             )
 
+            // MainActivity only shows the camera once CAMERA is granted, but it
+            // can be revoked from Settings while the app is running.
+            if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                continuation.resumeWith(Result.failure(SecurityException("Camera permission not granted")))
+                return@suspendCancellableCoroutine
+            }
             manager.openCamera(
                 cameraId,
                 object : CameraDevice.StateCallback() {
@@ -205,18 +312,31 @@ class CameraEngine(private val context: Context) {
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
-                        camera.close()
-                        if (myGeneration == openGeneration.get()) cameraDevice = null
-                        if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Camera disconnected")))
+                        onDeviceLost(camera, myGeneration, IllegalStateException("Camera disconnected"))
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
+                        onDeviceLost(camera, myGeneration, IllegalStateException("Camera error $error"))
+                    }
+
+                    private fun onDeviceLost(camera: CameraDevice, generation: Int, error: Exception) {
                         camera.close()
-                        if (myGeneration == openGeneration.get()) cameraDevice = null
-                        if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Camera error $error")))
+                        if (continuation.isActive) {
+                            continuation.resumeWith(Result.failure(error))
+                            return
+                        }
+                        // The open already succeeded, so nobody is waiting on
+                        // this callback. Before, it was silently dropped and the
+                        // UI stayed "ready" on a frozen frame (doc 02 L4).
+                        if (generation == openGeneration.get()) {
+                            Log.w(TAG, "session lost: ${error.message}")
+                            cameraDevice = null
+                            captureSession = null
+                            _disconnects.update { it + 1 }
+                        }
                     }
                 },
-                backgroundHandler
+                cameraHandler
             )
         } catch (e: Exception) {
             if (continuation.isActive) continuation.resumeWith(Result.failure(e))
@@ -258,7 +378,7 @@ class CameraEngine(private val context: Context) {
                         }
                         captureSession = session
                         try {
-                            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
                             val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                             val step = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
                             onResult(
@@ -283,7 +403,7 @@ class CameraEngine(private val context: Context) {
                         onResult(Result.failure(IllegalStateException("Preview session configuration failed")))
                     }
                 },
-                backgroundHandler
+                cameraHandler
             )
         } catch (e: Exception) {
             // Not just CameraAccessException — createCaptureSession also
@@ -306,10 +426,10 @@ class CameraEngine(private val context: Context) {
     // activeCameraId (see LensDetector.bestLensFor), not by this method.
     // Below API 30: falls back to SCALER_CROP_REGION digital zoom.
 
-    fun setZoomRatio(ratio: Float) {
+    fun setZoomRatio(ratio: Float) = onCamera {
         currentZoomRatio = ratio.coerceIn(0.1f, MAX_ZOOM_RATIO)
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
@@ -317,7 +437,7 @@ class CameraEngine(private val context: Context) {
             } else {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
             }
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setZoomRatio: ${e.message}")
         }
@@ -336,11 +456,11 @@ class CameraEngine(private val context: Context) {
     // ── Focus ─────────────────────────────────────────────────────────────
 
     /** Tap-to-focus — one-shot AF at [tapX],[tapY] (normalized view-local 0..1), auto-reverts to continuous AF after 3s. */
-    fun focusAt(tapX: Float, tapY: Float) {
-        if (maxAfRegions == 0) return
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
-        val focusRect = meteringRectFor(tapX, tapY) ?: return
+    fun focusAt(tapX: Float, tapY: Float) = onCamera {
+        if (maxAfRegions == 0) return@onCamera
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
+        val focusRect = meteringRectFor(tapX, tapY) ?: return@onCamera
 
         clearAfRevert()
         try {
@@ -349,10 +469,10 @@ class CameraEngine(private val context: Context) {
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            session.capture(builder.build(), null, backgroundHandler)
+            session.capture(builder.build(), null, cameraHandler)
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
 
             val revert = Runnable {
                 try {
@@ -360,11 +480,11 @@ class CameraEngine(private val context: Context) {
                     builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
                     builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
                     builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-                    session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+                    session.setRepeatingRequest(builder.build(), null, cameraHandler)
                 } catch (_: Exception) { }
             }
             afRevertRunnable = revert
-            backgroundHandler?.postDelayed(revert, 3000L)
+            cameraHandler.postDelayed(revert, 3000L)
         } catch (e: Exception) {
             Log.e(TAG, "focusAt: ${e.message}")
         }
@@ -380,20 +500,20 @@ class CameraEngine(private val context: Context) {
      * session, or the request failed), so the UI never shows a lock that
      * didn't happen.
      */
-    fun lockFocusAt(tapX: Float, tapY: Float): Boolean {
-        if (maxAfRegions == 0) return false
-        val session = captureSession ?: return false
-        val builder = previewRequestBuilder ?: return false
-        val focusRect = meteringRectFor(tapX, tapY) ?: return false
+    suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean = withContext(cameraDispatcher) {
+        if (maxAfRegions == 0) return@withContext false
+        val session = captureSession ?: return@withContext false
+        val builder = previewRequestBuilder ?: return@withContext false
+        val focusRect = meteringRectFor(tapX, tapY) ?: return@withContext false
 
         clearAfRevert()
-        return try {
+        try {
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            session.capture(builder.build(), null, backgroundHandler)
+            session.capture(builder.build(), null, cameraHandler)
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             val token = aeLockToken.incrementAndGet()
@@ -409,11 +529,11 @@ class CameraEngine(private val context: Context) {
                         }
                     }
                 },
-                backgroundHandler
+                cameraHandler
             )
             // Some HALs never report a locked AF state — lock AE anyway after
             // a bounded wait rather than leaving exposure free-running.
-            backgroundHandler?.postDelayed({ applyPendingAeLock(token) }, AE_LOCK_FALLBACK_MS)
+            cameraHandler.postDelayed({ applyPendingAeLock(token) }, AE_LOCK_FALLBACK_MS)
             true
         } catch (e: Exception) {
             Log.e(TAG, "lockFocusAt: ${e.message}")
@@ -428,7 +548,7 @@ class CameraEngine(private val context: Context) {
         val builder = previewRequestBuilder ?: return
         try {
             builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "applyPendingAeLock: ${e.message}")
         }
@@ -440,29 +560,29 @@ class CameraEngine(private val context: Context) {
         builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
     }
 
-    fun unlockFocus() {
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
+    fun unlockFocus() = onCamera {
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
         clearAfRevert()
         try {
             releaseAeLock(builder)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
-            session.capture(builder.build(), null, backgroundHandler)
+            session.capture(builder.build(), null, cameraHandler)
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "unlockFocus: ${e.message}")
         }
     }
 
     /** Manual focus distance in diopters (0 = infinity); negative reverts to continuous AF. Real hardware manual-focus control, not simulated. */
-    fun setFocusDistance(distance: Float) {
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
+    fun setFocusDistance(distance: Float) = onCamera {
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
         try {
             releaseAeLock(builder)
             if (distance < 0f) {
@@ -472,14 +592,14 @@ class CameraEngine(private val context: Context) {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
             }
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFocusDistance: ${e.message}")
         }
     }
 
     private fun clearAfRevert() {
-        afRevertRunnable?.let { backgroundHandler?.removeCallbacks(it) }
+        afRevertRunnable?.let { cameraHandler.removeCallbacks(it) }
         afRevertRunnable = null
     }
 
@@ -503,107 +623,120 @@ class CameraEngine(private val context: Context) {
 
     // ── Flash / exposure ─────────────────────────────────────────────────
 
-    fun setFlashMode(mode: FlashMode) {
+    fun setFlashMode(mode: FlashMode) = onCamera {
         flashMode = mode
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
         try {
             IspTuning.applyToPreview(builder, flashMode, isFrontCamera, supportsVendorAwb)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFlashMode: ${e.message}")
         }
     }
 
-    fun setExposureCompensation(value: Int) {
+    fun setExposureCompensation(value: Int) = onCamera {
         val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         currentExposureCompensation = if (range != null) value.coerceIn(range.lower, range.upper) else value
-        val session = captureSession ?: return
-        val builder = previewRequestBuilder ?: return
+        val session = captureSession ?: return@onCamera
+        val builder = previewRequestBuilder ?: return@onCamera
         try {
             builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+            session.setRepeatingRequest(builder.build(), null, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setExposureCompensation: ${e.message}")
         }
     }
 
-    fun setJpegQuality(value: Int) {
+    /** JPEG quality is a still-request setting only (IspTuning.applyToCapture) — it never needs a reopen. */
+    fun setJpegQuality(value: Int) = onCamera {
         jpegQuality = value
     }
 
     // ── Still capture ─────────────────────────────────────────────────────
 
-    /** Fires one TEMPLATE_STILL_CAPTURE request at the current zoom/exposure/flash state and decodes the resulting JPEG. */
-    suspend fun captureSingleFrame(): Bitmap = suspendCancellableCoroutine { continuation ->
-        val session = captureSession
-        val device = cameraDevice
-        val reader = imageReader
-        if (session == null || device == null || reader == null) {
-            continuation.resumeWith(Result.failure(IllegalStateException("Camera not open")))
-            return@suspendCancellableCoroutine
-        }
+    /**
+     * Fires one TEMPLATE_STILL_CAPTURE request at the current zoom/exposure/
+     * flash state and returns the HAL's JPEG bytes. Decoding is the caller's
+     * job, off the camera thread (it used to block capture callbacks for
+     * ~100-250 ms per frame; doc 03 P6) — see [decodeUprightJpeg].
+     *
+     * Fails after [STILL_CAPTURE_TIMEOUT_MS] instead of waiting forever. A
+     * timed-out frame is cancelled in the matcher, so if it arrives later it
+     * is closed and dropped, never handed to the next shot.
+     */
+    suspend fun captureStill(): ByteArray = lifecycleMutex.withLock {
+        withContext(cameraDispatcher) {
+            val session = captureSession
+            val device = cameraDevice
+            val reader = imageReader
+            if (session == null || device == null || reader == null) error("Camera not open")
+            val matcher = frameMatcher
+            var jobId = 0L
 
-        var expectedTimestamp = -1L
-        reader.setOnImageAvailableListener(
-            { r ->
-                val image = r.acquireNextImage()
-                if (image == null) return@setOnImageAvailableListener
-                try {
-                    if (image.timestamp == expectedTimestamp && continuation.isActive) {
-                        val buffer = image.planes[0].buffer
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-                        val bitmap = decodeUprightJpeg(bytes)
-                        continuation.resumeWith(
-                            if (bitmap != null) Result.success(bitmap) else Result.failure(IllegalStateException("Could not decode captured JPEG"))
-                        )
+            try {
+                withTimeoutOrNull(STILL_CAPTURE_TIMEOUT_MS) {
+                    suspendCancellableCoroutine<ByteArray> { continuation ->
+                        jobId = matcher.begin { continuation.resumeWith(it) }
+                        val job = jobId
+                        try {
+                            session.capture(
+                                buildStillRequest(device, reader),
+                                object : CameraCaptureSession.CaptureCallback() {
+                                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                                        matcher.onStarted(job, timestamp)
+                                    }
+
+                                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                                        matcher.onFailed(job, IllegalStateException("Capture failed: reason=${failure.reason}"))
+                                    }
+                                },
+                                cameraHandler
+                            )
+                        } catch (e: Exception) {
+                            matcher.onFailed(job, e)
+                        }
                     }
-                } finally {
-                    image.close()
-                }
-            },
-            backgroundHandler
-        )
-
-        try {
-            val captureBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).also {
-                it.addTarget(reader.surface)
-                IspTuning.applyToCapture(it, flashMode, isFrontCamera, supportsVendorAwb, jpegQuality)
-                it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-                it.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
-                carryFocusAndExposureLock(it)
-                // Still capture is a fresh request (createCaptureRequest
-                // doesn't inherit the repeating preview request's state), so
-                // zoom must be reapplied explicitly here — otherwise the
-                // saved photo would silently ignore the user's current pinch
-                // /tick zoom level and capture at the sensor's default crop.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    it.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
-                    it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
-                } else {
-                    it.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
+                } ?: error("Still capture timed out after ${STILL_CAPTURE_TIMEOUT_MS} ms")
+            } finally {
+                if (matcher.isWaiting(jobId)) {
+                    // Timed out or cancelled with the request possibly still in
+                    // flight: drop its frame, abort it, and restart the preview
+                    // (abortCaptures also clears the repeating request).
+                    matcher.cancel(jobId)
+                    abortStillCapture(session)
                 }
             }
-            session.capture(
-                captureBuilder.build(),
-                object : CameraCaptureSession.CaptureCallback() {
-                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
-                        expectedTimestamp = timestamp
-                    }
-
-                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                        if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Capture failed: reason=${failure.reason}")))
-                    }
-                },
-                backgroundHandler
-            )
-        } catch (e: Exception) {
-            if (continuation.isActive) continuation.resumeWith(Result.failure(e))
         }
+    }
 
-        continuation.invokeOnCancellation {
-            runCatching { reader.setOnImageAvailableListener(null, backgroundHandler) }
+    private fun buildStillRequest(device: CameraDevice, reader: ImageReader): CaptureRequest =
+        device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).also {
+            it.addTarget(reader.surface)
+            IspTuning.applyToCapture(it, flashMode, isFrontCamera, supportsVendorAwb, jpegQuality)
+            it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
+            it.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+            carryFocusAndExposureLock(it)
+            // Still capture is a fresh request (createCaptureRequest
+            // doesn't inherit the repeating preview request's state), so
+            // zoom must be reapplied explicitly here — otherwise the
+            // saved photo would silently ignore the user's current pinch
+            // /tick zoom level and capture at the sensor's default crop.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                it.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
+                it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
+            } else {
+                it.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
+            }
+        }.build()
+
+    private fun abortStillCapture(session: CameraCaptureSession) {
+        if (session !== captureSession) return
+        runCatching { session.abortCaptures() }
+            .onFailure { Log.w(TAG, "abortCaptures: ${it.message}") }
+        previewRequestBuilder?.let { builder ->
+            runCatching { session.setRepeatingRequest(builder.build(), null, cameraHandler) }
+                .onFailure { Log.w(TAG, "restart preview after abort: ${it.message}") }
         }
     }
 
@@ -631,118 +764,146 @@ class CameraEngine(private val context: Context) {
         }
     }
 
-    /**
-     * CaptureRequest.JPEG_ORIENTATION only makes the HAL tag the output JPEG
-     * with an EXIF orientation value — most devices don't physically rotate
-     * the pixel data itself. BitmapFactory.decodeByteArray ignores EXIF
-     * entirely, so without this every captured photo would come out sideways
-     * (whatever raw orientation the sensor itself captured in). Reads the
-     * tag from the same raw bytes and rotates the decoded bitmap to match,
-     * so downstream code (HdrMerge, BokehBlur, FilterRenderer, the plain
-     * writeNewPhoto path) always receives an already-upright bitmap and
-     * never needs to special-case EXIF itself.
-     */
-    private fun decodeUprightJpeg(bytes: ByteArray): Bitmap? {
-        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-        val orientation = ExifInterface(ByteArrayInputStream(bytes))
-            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        val rotationDegrees = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270
-            else -> 0
-        }
-        if (rotationDegrees == 0) return raw
-        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-        if (rotated !== raw) raw.recycle()
-        return rotated
-    }
-
     // ── Video recording ───────────────────────────────────────────────────
 
     suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean) {
-        val device = cameraDevice ?: error("Camera not open")
-        val reader = imageReader ?: error("Camera not open")
-        val previewSurfaceRef = previewSurface ?: error("Preview surface not ready")
-        val (actualW, actualH) = bestVideoSize(width, height)
-        val videoSurface = videoRecorder.prepare(actualW, actualH, fps, useH265, audioEnabled)
+        lifecycleMutex.withLock {
+            withContext(cameraDispatcher) {
+                check(!_isRecording.value) { "Already recording" }
+                val device = cameraDevice ?: error("Camera not open")
+                val reader = imageReader ?: error("Camera not open")
+                val previewSurfaceRef = previewSurface ?: error("Preview surface not ready")
+                val myGeneration = openGeneration.get()
+                val (actualW, actualH) = bestVideoSize(width, height)
+                val videoSurface = videoRecorder.prepare(actualW, actualH, fps, useH265, audioEnabled)
 
-        suspendCancellableCoroutine<Unit> { continuation ->
-            try {
-                captureSession?.close()
-                captureSession = null
-
-                val fpsRanges = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                val fpsRange = fpsRanges
-                    ?.filter { it.lower <= fps && it.upper >= fps }
-                    ?.minByOrNull { it.upper - it.lower }
-                    ?: Range(fps.coerceAtMost(30), fps.coerceAtMost(30))
-
-                val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                    addTarget(previewSurfaceRef)
-                    addTarget(videoSurface)
-                    set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
-                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-                    applyVideoTuning(this, fps, stabilizationEnabled)
-                    IspTuning.applyToPreview(this, flashMode, isFrontCamera, supportsVendorAwb)
+                try {
+                    beginRecordingSession(device, reader, previewSurfaceRef, videoSurface, fps, stabilizationEnabled, myGeneration)
+                    _isRecording.value = true
+                } catch (e: Throwable) {
+                    // Before, a failed start left a prepared recorder and its
+                    // cache file behind, and no preview session.
+                    videoRecorder.discard()
+                    if (openGeneration.get() == myGeneration) {
+                        runCatching { restorePreviewSession(CaptureMode.VIDEO, fps, stabilizationEnabled) }
+                            .onFailure { Log.e(TAG, "restore preview after failed record start: ${it.message}") }
+                    }
+                    throw e
                 }
-                previewRequestBuilder = builder
-
-                @Suppress("DEPRECATION")
-                device.createCaptureSession(
-                    listOf(previewSurfaceRef, reader.surface, videoSurface),
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            captureSession = session
-                            try {
-                                session.setRepeatingRequest(builder.build(), null, backgroundHandler)
-                                videoRecorder.start()
-                                if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
-                            } catch (e: Exception) {
-                                if (continuation.isActive) continuation.resumeWith(Result.failure(e))
-                            }
-                        }
-
-                        override fun onConfigureFailed(session: CameraCaptureSession) {
-                            if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Video session configuration failed")))
-                        }
-                    },
-                    backgroundHandler
-                )
-            } catch (e: Exception) {
-                if (continuation.isActive) continuation.resumeWith(Result.failure(e))
             }
         }
     }
 
-    /** Stops recording, returns the saved video's Uri (null if the clip was too short to save), and restores the plain preview session. */
-    suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): android.net.Uri? {
-        val uri = videoRecorder.stop()
+    private suspend fun beginRecordingSession(
+        device: CameraDevice,
+        reader: ImageReader,
+        previewSurfaceRef: Surface,
+        videoSurface: Surface,
+        fps: Int,
+        stabilizationEnabled: Boolean,
+        myGeneration: Int
+    ) = suspendCancellableCoroutine<Unit> { continuation ->
         try {
             captureSession?.close()
             captureSession = null
-            val device = cameraDevice
-            val surface = previewSurface
-            val reader = imageReader
-            if (device != null && surface != null && reader != null) {
-                val myGeneration = openGeneration.get()
-                suspendCancellableCoroutine<Unit> { continuation ->
-                    beginPreviewSession(device, surface, reader, mode, videoFps, stabilizationEnabled, myGeneration) { result ->
-                        if (continuation.isActive) {
-                            result.fold(
-                                onSuccess = { continuation.resumeWith(Result.success(Unit)) },
-                                onFailure = { continuation.resumeWith(Result.failure(it)) }
-                            )
+
+            val fpsRanges = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            val fpsRange = fpsRanges
+                ?.filter { it.lower <= fps && it.upper >= fps }
+                ?.minByOrNull { it.upper - it.lower }
+                ?: Range(fps.coerceAtMost(30), fps.coerceAtMost(30))
+
+            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(previewSurfaceRef)
+                addTarget(videoSurface)
+                set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
+                applyVideoTuning(this, fps, stabilizationEnabled)
+                IspTuning.applyToPreview(this, flashMode, isFrontCamera, supportsVendorAwb)
+            }
+            previewRequestBuilder = builder
+
+            @Suppress("DEPRECATION")
+            device.createCaptureSession(
+                listOf(previewSurfaceRef, reader.surface, videoSurface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        // A close between createCaptureSession and here must not
+                        // install a stale session (doc 02 L8).
+                        if (myGeneration != openGeneration.get()) {
+                            session.close()
+                            if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Camera closed while starting recording")))
+                            return
+                        }
+                        captureSession = session
+                        try {
+                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                            videoRecorder.start()
+                            if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+                        } catch (e: Exception) {
+                            if (continuation.isActive) continuation.resumeWith(Result.failure(e))
                         }
                     }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Video session configuration failed")))
+                    }
+                },
+                cameraHandler
+            )
+        } catch (e: Exception) {
+            if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+        }
+    }
+
+    /** Stops recording, publishes the clip, and restores the plain preview session. */
+    suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult =
+        withContext(NonCancellable) {
+            lifecycleMutex.withLock {
+                val result = finishRecordingLocked() ?: return@withLock RecordingResult.Discarded("not recording")
+                withContext(cameraDispatcher) {
+                    runCatching { restorePreviewSession(mode, videoFps, stabilizationEnabled) }
+                        .onFailure { Log.e(TAG, "Failed to restore preview after recording: ${it.message}") }
+                }
+                result
+            }
+        }
+
+    /**
+     * Stops an active recording and publishes (or discards) the clip — only
+     * returns once that's done (design doc 03 §3.6 RecordingResult), and
+     * never cancellably: a half-finalised MP4 is a lost clip. Must be called
+     * with [lifecycleMutex] held. Null if nothing was recording.
+     */
+    private suspend fun finishRecordingLocked(): RecordingResult? = withContext(NonCancellable) {
+        if (!_isRecording.value) return@withContext null
+        withContext(cameraDispatcher) { runCatching { captureSession?.stopRepeating() } }
+        val result = withContext(Dispatchers.IO) { videoRecorder.stop() }
+        _isRecording.value = false
+        _recordingResults.value = RecordingEvent(++recordingSeq, result)
+        Log.i(TAG, "recording finished: $result")
+        result
+    }
+
+    /** Camera thread. Rebuilds the plain preview session on the open device after recording. */
+    private suspend fun restorePreviewSession(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean) {
+        captureSession?.close()
+        captureSession = null
+        val device = cameraDevice ?: return
+        val surface = previewSurface ?: return
+        val reader = imageReader ?: return
+        val myGeneration = openGeneration.get()
+        suspendCancellableCoroutine<Unit> { continuation ->
+            beginPreviewSession(device, surface, reader, mode, videoFps, stabilizationEnabled, myGeneration) { result ->
+                if (continuation.isActive) {
+                    result.fold(
+                        onSuccess = { continuation.resumeWith(Result.success(Unit)) },
+                        onFailure = { continuation.resumeWith(Result.failure(it)) }
+                    )
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restore preview after recording: ${e.message}")
         }
-        return uri
     }
 
     private fun applyVideoTuning(builder: CaptureRequest.Builder, targetFps: Int, stabilizationEnabled: Boolean) {
@@ -772,8 +933,19 @@ class CameraEngine(private val context: Context) {
 
     // ── Lifecycle ─────────────────────────────────────────────────────────
 
-    fun close() = closeInternal()
+    /**
+     * Finishes any recording (the clip is saved, not lost — doc 02 L2), then
+     * closes the device on the camera thread. Not cancellable, so a cleared
+     * ViewModel scope can't leave the camera open. Safe to call twice.
+     */
+    suspend fun close() = withContext(NonCancellable) {
+        lifecycleMutex.withLock {
+            finishRecordingLocked()
+            withContext(cameraDispatcher) { closeInternal() }
+        }
+    }
 
+    /** Camera thread only. Idempotent. */
     private fun closeInternal() {
         // Also invalidates any open() still in flight — without this, a late
         // onOpened/onConfigured from a call that was already superseded (or
@@ -783,25 +955,47 @@ class CameraEngine(private val context: Context) {
         openGeneration.incrementAndGet()
         aeLockToken.incrementAndGet()
         clearAfRevert()
-        try {
-            captureSession?.close(); captureSession = null
-            cameraDevice?.close(); cameraDevice = null
-            imageReader?.close(); imageReader = null
-        } finally {
-            stopBackgroundThread()
-        }
+        runCatching { captureSession?.close() }
+        captureSession = null
+        runCatching { cameraDevice?.close() }
+        cameraDevice = null
+        runCatching { imageReader?.close() }
+        imageReader = null
+        frameMatcher = FrameMatcher()
+        previewRequestBuilder = null
+        // Only the Surface wrapper — the SurfaceTexture belongs to Viewfinder,
+        // which releases it after this close (see CameraViewModel.releaseSurface).
+        previewSurface?.release()
+        previewSurface = null
     }
+}
 
-    private fun startBackgroundThread() {
-        stopBackgroundThread()
-        backgroundThread = HandlerThread("CameraEngineBackground").also { it.start() }
-        backgroundHandler = Handler(backgroundThread!!.looper)
+/**
+ * CaptureRequest.JPEG_ORIENTATION only makes the HAL tag the output JPEG
+ * with an EXIF orientation value — most devices don't physically rotate
+ * the pixel data itself. BitmapFactory.decodeByteArray ignores EXIF
+ * entirely, so without this every captured photo would come out sideways
+ * (whatever raw orientation the sensor itself captured in). Reads the
+ * tag from the same raw bytes and rotates the decoded bitmap to match,
+ * so downstream code (HdrMerge, BokehBlur, FilterRenderer, the plain
+ * createPendingPhoto path) always receives an already-upright bitmap and
+ * never needs to special-case EXIF itself.
+ *
+ * CPU-heavy (a full 16 MP decode): call it off Main and off the camera thread.
+ */
+fun decodeUprightJpeg(bytes: ByteArray): Bitmap? {
+    val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val orientation = ExifInterface(ByteArrayInputStream(bytes))
+        .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    val rotationDegrees = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
     }
-
-    private fun stopBackgroundThread() {
-        backgroundThread?.quitSafely()
-        try { backgroundThread?.join() } catch (_: InterruptedException) { }
-        backgroundThread = null
-        backgroundHandler = null
-    }
+    if (rotationDegrees == 0) return raw
+    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    if (rotated !== raw) raw.recycle()
+    return rotated
 }

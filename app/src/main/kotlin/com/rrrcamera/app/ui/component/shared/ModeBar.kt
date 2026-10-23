@@ -45,7 +45,8 @@ fun ModeBar(
     selectedMode: CaptureMode,
     onModeSelected: (CaptureMode) -> Unit,
     modifier: Modifier = Modifier,
-    isRecording: Boolean = false
+    /** True while a capture or recording is in progress: switching mode then would tear the session down mid-shot. */
+    isLocked: Boolean = false
 ) {
     val listState = rememberLazyListState()
     val selectedIndex = MODES.indexOfFirst { it.first == selectedMode }.coerceAtLeast(0)
@@ -69,7 +70,7 @@ fun ModeBar(
         ) {
             items(MODES.size) { index ->
                 val (mode, label) = MODES[index]
-                val isEnabled = mode != CaptureMode.PRO && !isRecording
+                val isEnabled = mode != CaptureMode.PRO && !isLocked
                 val isSelected = mode == selectedMode
                 val textColor by animateColorAsState(
                     targetValue = when {

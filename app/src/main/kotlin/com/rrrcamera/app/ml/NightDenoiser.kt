@@ -51,15 +51,16 @@ private const val MODEL_SIZE = 400
  * into 400x400 patches) exists if full-resolution correction turns out to
  * matter more in testing.
  */
-class NightDenoiser(context: Context) {
-    private val interpreter = MlEngine.loadInterpreter(context, MODEL_ASSET)
-
-    init {
-        Log.d(
-            TAG,
-            "input=${interpreter.getInputTensor(0).shape().joinToString()} " +
-                "output=${interpreter.getOutputTensor(0).shape().joinToString()}"
-        )
+class NightDenoiser(context: Context, numThreads: Int) {
+    // Loaded on first use, one inference at a time — see ModelHost.
+    private val model = ModelHost {
+        MlEngine.loadInterpreter(context.applicationContext, MODEL_ASSET, numThreads).also {
+            Log.d(
+                TAG,
+                "input=${it.getInputTensor(0).shape().joinToString()} " +
+                    "output=${it.getOutputTensor(0).shape().joinToString()}"
+            )
+        }
     }
 
     /** Runs [merged] through the model at its native 400x400 resolution, then scales the result back up to [merged]'s own size. */
@@ -70,7 +71,7 @@ class NightDenoiser(context: Context) {
             .allocateDirect(MODEL_SIZE * MODEL_SIZE * 3 * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
 
-        interpreter.run(inputBuffer, outputBuffer)
+        model.lease { it.run(inputBuffer, outputBuffer) }
         outputBuffer.rewind()
 
         val denoised = outputBufferToBitmap(outputBuffer)
@@ -107,7 +108,5 @@ class NightDenoiser(context: Context) {
 
     private fun Float.roundToByte(): Int = this.roundToInt().coerceIn(0, 255)
 
-    fun close() {
-        interpreter.close()
-    }
+    suspend fun close() = model.evict()
 }

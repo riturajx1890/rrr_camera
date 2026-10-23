@@ -1,5 +1,6 @@
 package com.rrrcamera.app.data.repository
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -8,29 +9,62 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import com.rrrcamera.app.camera.sampleSizeFor
+import com.rrrcamera.app.data.datasource.MediaPublisher
 import com.rrrcamera.app.data.model.MediaItem
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
 
-    override suspend fun writeNewPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri = withContext(Dispatchers.IO) {
+    // Same folder the stock camera app saves to (DCIM/Camera, the standard
+    // Android convention basically every OEM's own camera app uses) rather
+    // than a separate "Pictures/RRR Camera" subfolder — the "RRR_" filename
+    // prefix is what distinguishes this app's own shots, not a dedicated
+    // folder. See MediaPublisher for how each API level keeps an incomplete
+    // photo out of the gallery.
+    override suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri = withContext(Dispatchers.IO) {
+        if (!MediaPublisher.isScopedStorage) {
+            val file = File(MediaPublisher.pendingDir(context), "$displayName.jpg")
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it)) { "JPEG encode failed" } }
+            } catch (e: Throwable) {
+                file.delete()
+                throw e
+            }
+            return@withContext Uri.fromFile(file)
+        }
+
         val contentValues = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            // Same folder the stock camera app saves to (DCIM/Camera, the
-            // standard Android convention basically every OEM's own camera
-            // app uses) rather than a separate "Pictures/RRR Camera"
-            // subfolder — the "RRR_" filename prefix is what distinguishes
-            // this app's own shots, not a dedicated folder.
-            put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera")
+            put(MediaStore.Images.Media.RELATIVE_PATH, MediaPublisher.RELATIVE_DIR)
+            put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
             ?: error("MediaStore insert returned null")
-        context.contentResolver.openOutputStream(uri)?.use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)
-        } ?: error("Could not open output stream for $uri")
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)) { "JPEG encode failed" }
+            } ?: error("Could not open output stream for $uri")
+        } catch (e: Throwable) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
         uri
+    }
+
+    override suspend fun publishPhoto(pending: Uri): Uri = withContext(Dispatchers.IO) {
+        if (pending.scheme == ContentResolver.SCHEME_FILE) {
+            val file = File(requireNotNull(pending.path))
+            return@withContext MediaPublisher.publishLegacy(
+                context, file, file.nameWithoutExtension, "image/jpeg", MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            )
+        }
+        val values = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        context.contentResolver.update(pending, values, null, null)
+        pending
     }
 
     override suspend fun readPhoto(uri: Uri): MediaItem.Photo = withContext(Dispatchers.IO) {
@@ -73,9 +107,15 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
         MediaItem.Video(uri, uri.lastPathSegment.orEmpty(), System.currentTimeMillis(), 0, 0, 0)
     }
 
-    override suspend fun readPhotoBitmap(uri: Uri): Bitmap = withContext(Dispatchers.IO) {
+    override suspend fun readPhotoBitmap(uri: Uri, minShortSide: Int): Bitmap = withContext(Dispatchers.IO) {
+        val options = BitmapFactory.Options()
+        if (minShortSide > 0) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            options.inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, minShortSide)
+        }
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, options)
         } ?: error("Could not decode photo at $uri")
     }
 
@@ -113,19 +153,24 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
         // right after CameraX's original (unfiltered) save. Touching
         // DATE_MODIFIED forces MediaStore to invalidate that cache, which is
         // what GalleryThumbnail.kt's loadThumbnail() (and the system Gallery
-        // app) actually read.
-        val touch = ContentValues().apply {
-            put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000)
+        // app) actually read. A pending API 24–28 file has no row yet.
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            val touch = ContentValues().apply {
+                put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000)
+            }
+            context.contentResolver.update(uri, touch, null, null)
         }
-        context.contentResolver.update(uri, touch, null, null)
         Unit
     }
 
-    // Used to discard the intermediate under/over-exposed bracket shots
-    // once CaptureHdrUseCase has fused them into the kept (normal-exposure)
-    // photo — those two aren't meant to persist in the gallery on their own.
+    // Used to discard intermediate frames (HDR brackets, the rest of a Night
+    // burst, AutoHDR's trial shot) and any pending photo whose job failed.
     override suspend fun deletePhoto(uri: Uri): Unit = withContext(Dispatchers.IO) {
-        context.contentResolver.delete(uri, null, null)
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            File(requireNotNull(uri.path)).delete()
+        } else {
+            context.contentResolver.delete(uri, null, null)
+        }
         Unit
     }
 

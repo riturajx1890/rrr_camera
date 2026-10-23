@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val TAG = "SuperResEngine"
@@ -64,15 +65,16 @@ private const val TILE_GRID_ROWS = 6
  * bounded number of interpreter calls (unlike per-native-pixel tiling) to
  * keep this a few seconds, not minutes, even on lower-tier hardware.
  */
-class SuperResEngine(context: Context) {
-    private val interpreter = MlEngine.loadInterpreter(context, MODEL_ASSET)
-
-    init {
-        Log.d(
-            TAG,
-            "input=${interpreter.getInputTensor(0).shape().joinToString()} " +
-                "output=${interpreter.getOutputTensor(0).shape().joinToString()}"
-        )
+class SuperResEngine(context: Context, numThreads: Int) {
+    // Loaded on first use, one inference at a time — see ModelHost.
+    private val model = ModelHost {
+        MlEngine.loadInterpreter(context.applicationContext, MODEL_ASSET, numThreads).also {
+            Log.d(
+                TAG,
+                "input=${it.getInputTensor(0).shape().joinToString()} " +
+                    "output=${it.getOutputTensor(0).shape().joinToString()}"
+            )
+        }
     }
 
     /** Downscales [photo] to a fixed tile-grid proxy, super-resolves each tile, and stitches the results into a 1600x1200 bitmap. */
@@ -93,22 +95,32 @@ class SuperResEngine(context: Context) {
             .allocateDirect(TILE_OUTPUT_SIZE * TILE_OUTPUT_SIZE * 3 * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
 
-        for (row in 0 until TILE_GRID_ROWS) {
-            for (col in 0 until TILE_GRID_COLS) {
-                val tile = Bitmap.createBitmap(proxy, col * TILE_INPUT_SIZE, row * TILE_INPUT_SIZE, TILE_INPUT_SIZE, TILE_INPUT_SIZE)
-                fillInputBuffer(tile, inputBuffer)
-                tile.recycle()
+        try {
+            model.lease { interpreter ->
+                for (row in 0 until TILE_GRID_ROWS) {
+                    for (col in 0 until TILE_GRID_COLS) {
+                        // Interpreter.run() can't be interrupted, so cancellation is checked between tiles.
+                        ensureActive()
+                        val tile = Bitmap.createBitmap(proxy, col * TILE_INPUT_SIZE, row * TILE_INPUT_SIZE, TILE_INPUT_SIZE, TILE_INPUT_SIZE)
+                        fillInputBuffer(tile, inputBuffer)
+                        tile.recycle()
 
-                outputBuffer.rewind()
-                interpreter.run(inputBuffer, outputBuffer)
-                outputBuffer.rewind()
+                        outputBuffer.rewind()
+                        interpreter.run(inputBuffer, outputBuffer)
+                        outputBuffer.rewind()
 
-                val tileResult = outputBufferToBitmap(outputBuffer)
-                canvas.drawBitmap(tileResult, (col * TILE_OUTPUT_SIZE).toFloat(), (row * TILE_OUTPUT_SIZE).toFloat(), null)
-                tileResult.recycle()
+                        val tileResult = outputBufferToBitmap(outputBuffer)
+                        canvas.drawBitmap(tileResult, (col * TILE_OUTPUT_SIZE).toFloat(), (row * TILE_OUTPUT_SIZE).toFloat(), null)
+                        tileResult.recycle()
+                    }
+                }
             }
+        } catch (e: Throwable) {
+            output.recycle()
+            throw e
+        } finally {
+            proxy.recycle()
         }
-        proxy.recycle()
         output
     }
 
@@ -141,7 +153,5 @@ class SuperResEngine(context: Context) {
     /** The model's raw GAN output isn't guaranteed to land in [0,255] — clip, matching the reference notebook's tf.clip_by_value. */
     private fun Float.toClampedByte(): Int = this.roundToInt().coerceIn(0, 255)
 
-    fun close() {
-        interpreter.close()
-    }
+    suspend fun close() = model.evict()
 }
