@@ -14,6 +14,13 @@ Rev 2 changes, from the design review (finding numbers as in doc 01 §8):
 - Passthrough orientation and the EXIF write path are pinned down (F12).
 - `RecordingResult` defines when a recording stop is finished (F13).
 
+> **Addendum (2026-10-23, from the vivo teardown — see [05-vivo-reference-and-universal.md](05-vivo-reference-and-universal.md)):**
+> Two image-quality findings are tracked in [../PLAN_IMAGE_QUALITY_AND_UNIVERSAL.md](../PLAN_IMAGE_QUALITY_AND_UNIVERSAL.md),
+> not yet folded into the sections below: (1) `HdrMerge` is single-scale (no Laplacian pyramid) and
+> has no frame alignment → the "painting" look (Phase Q1); (2) the processed path drops the ICC
+> colour profile on decode→re-encode (Phase Q2, alongside the §3.2.4 passthrough). Per-device vendor
+> extensions (`CameraExtensionSession`) extend §7 as Phase U-Ext.
+
 ---
 
 ## 1. Requirements

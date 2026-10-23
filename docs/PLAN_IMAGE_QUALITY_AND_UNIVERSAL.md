@@ -1,0 +1,149 @@
+# Plan: image quality + the universal camera
+
+Started 2026-10-23. Follows [WORKING_WITH_CLAUDE.md](WORKING_WITH_CLAUDE.md). Source: reverse-engineering
+the vivo stock camera and reading rrr's current capture path against it — see
+[design/05-vivo-reference-and-universal.md](design/05-vivo-reference-and-universal.md).
+
+Status: **Not started.** This plan owns the work the vivo teardown surfaced that the other plans
+don't already cover. It **depends on** [PLAN_DESIGN_REVIEW_FIXES.md](PLAN_DESIGN_REVIEW_FIXES.md):
+Phases Q1/Q3 can run now, but Q2/U-Ext/U-Frag need the capture coordinator (design-review Phase 4)
+first. Order across all plans is in [README.md](README.md).
+
+> Do **not** aim for "vivo quality on every phone" — that needs vivo's HAL and is impossible off
+> vivo hardware (doc 05 §1). Aim for: rrr's own processing everywhere, each phone's extensions where
+> present, correct on every tier.
+
+---
+
+## Step 1 — 5W + H
+
+| | |
+|---|---|
+| **What** | Fix the two image-quality bugs found this session (dull/soft plain photos; "painting" HDR), adopt the portable Camera2 keys the vivo app proved useful, and add the two things that make rrr *universal*: per-device vendor extensions and a real device matrix |
+| **Why** | Today a plain photo loses detail + colour, HDR looks over-processed, and "works on every phone" is unproven beyond the vivo test device |
+| **Where** | `camera/HdrMerge`, `camera/IspTuning`, the capture coordinator (design-review Phase 4), a new extensions recipe, `DeviceCapability` |
+| **When** | Q1 can start now (self-contained). The rest follows the design-review migration |
+| **Who** | All users, all brands. Owner signs off each phase on the vivo phone + at least one other brand |
+| **How (done)** | Each phase gate below, with unit tests for logic and device checks for anything needing the HAL |
+
+## Step 2 — Evidence (read-only, with code references)
+
+| Finding | Evidence | Fixed in |
+|---|---|---|
+| Plain photo re-encoded → lost detail, dropped ICC profile (dull colour), dropped EXIF | `CameraRepositoryImpl.capturePendingPhoto` → `decodeUprightJpeg` → `GalleryRepositoryImpl.createPendingPhoto` (`Bitmap.compress`, no EXIF/ICC) | Q2 (+ passthrough = design-review 4.3) |
+| HDR "painting": single-scale fusion (halos, flat global contrast), no frame alignment | `camera/HdrMerge.kt` (class doc admits single-scale, no pyramid); `CaptureHdrUseCase` has no align step, fixed 400 ms per bracket | Q1 |
+| Single-frame capture bypasses any vendor pipeline; vivo uses its own HAL, not Extensions | APK grep: 0 `CameraExtensionSession`; vivo sets `SENSOR_EXPOSURE_TIME`/`SENSOR_SENSITIVITY` directly | U-Ext (own path), doc 05 §2–3 |
+| Portable keys unused: `CONTROL_ENABLE_ZSL`, `CONTROL_POST_RAW_SENSITIVITY_BOOST`, `JPEG_GPS_LOCATION`, `CONTROL_AE_TARGET_FPS_RANGE` | vivo sets them; `IspTuning` does not | Q3 |
+| "Universal" unproven off the vivo device; fragmentation (hardware level, stream combos, buggy HALs) untested | only one test device | U-Frag |
+
+Portrait "hit and miss" is already owned elsewhere: silent ML fallback → unblurred photo with no
+message (design-review F18/Phase 1.10 surfaces failures; memory OOM fix is design-review Phase 5.1).
+
+## Step 3 — Plan
+
+### Phase Q1 — HDR that doesn't look like a painting  *(independent; can start now)*
+**Exit gate:** JVM tests pass (below); on device, an HDR shot of a high-contrast scene (window +
+interior) shows no edge halos and keeps global contrast, side by side with the stock camera.
+
+- [ ] **Q1.1 Multi-scale (Laplacian-pyramid) exposure fusion** in `HdrMerge`, replacing the
+  single-scale per-pixel average. Gaussian pyramid of each weight map, Laplacian pyramid of each
+  frame, blend per level, collapse. Keep `fusePixels` pure (no Android types) so it stays
+  JVM-testable.
+  *Tests:* identity (one frame in → same out); a synthetic high-contrast edge shows no weight-driven
+  halo (gradient monotonic across the edge); tiled/whole equivalence on a fixture; weights still sum
+  to 1 per pixel.
+- [ ] **Q1.2 Align the brackets before fusing** — reuse the Night align approach
+  (`NightMerge.alignFrames`) on a ¼-scale luma, or move HDR to a manual-sensor burst (doc 03 §3.2.2
+  Algorithm A) so frames arrive close together. Reject fusion and keep the normal frame if alignment
+  residual is too large (ghosting), reported as `Degraded(align)`.
+  *Tests:* known-shift fixture aligns; over-threshold shift → rejection path.
+- Note: bracketing math (EV steps, symmetric clamp) is already fixed — design-review Phase 1.7.
+  Waiting on `CONTROL_AE_STATE` instead of the 400 ms delay is design-review Phase 4.4.
+  Sign-off: ____ / ____ / ____
+
+### Phase Q2 — Colour + detail fidelity  *(needs the capture coordinator: design-review Phase 4)*
+**Exit gate:** a plain photo is byte-identical to the HAL JPEG (passthrough) with HAL EXIF intact;
+a processed photo keeps its colour profile; neither looks dull vs the stock camera on device.
+
+- [ ] **Q2.1 Passthrough plain photos** — coordinate with design-review Phase 4.3: no decode, no
+  re-encode, HAL bytes written as-is, EXIF copied. (Owned there; this plan tracks the *quality*
+  acceptance.)
+- [ ] **Q2.2 Preserve the colour profile on the processed path.** When a shot *is* processed
+  (HDR/Night/Portrait/filter), decode with `inPreferredColorSpace` set to the JPEG's own profile,
+  process in that space (or a defined working space), and write the profile back on encode. Never
+  let a wide-gamut capture silently become sRGB.
+  *Tests (device):* a Display-P3 capture stays P3 (or is deliberately, correctly converted) through
+  a processed path; saturation measured against the passthrough version.
+  Sign-off: ____ / ____ / ____
+
+### Phase Q3 — Adopt the portable Camera2 keys  *(small; independent)*
+**Exit gate:** each key verified present-or-gracefully-absent on the vivo phone + one other brand;
+no regression when a key is unsupported (the `IspTuning.safe {}` DSL already swallows those).
+
+- [ ] **Q3.1** `CONTROL_ENABLE_ZSL = true` on still requests where supported (groundwork for the
+  doc 03 §7 ZSL path).
+- [ ] **Q3.2** `CONTROL_POST_RAW_SENSITIVITY_BOOST` — evaluate on device; adopt only if it measurably
+  helps shadows without colour shift.
+- [ ] **Q3.3** `JPEG_GPS_LOCATION` when the user has granted location and enabled geotagging (new
+  setting, off by default).
+- [ ] **Q3.4** `CONTROL_AE_TARGET_FPS_RANGE` for preview/video smoothness per mode.
+  Sign-off: ____ / ____ / ____
+
+### Phase U-Ext — Vendor extensions: each phone's own Night/HDR/Bokeh  *(needs design-review Phase 4)*
+**Exit gate:** on the vivo phone, an extension Night shot is produced by vivo's engine (not rrr's
+merge) when available, and rrr's own merge is used when the extension is absent; verified on a
+second brand.
+
+- [ ] **U-Ext.1** `CameraExtensionCharacteristics` probe at warm-up; expose supported extensions in
+  `SessionInfo.capabilities`.
+- [ ] **U-Ext.2** A `CaptureRecipe` variant that opens a `CameraExtensionSession` and routes
+  `EXTENSION_NIGHT` / `EXTENSION_HDR` / `EXTENSION_BOKEH`, skipping rrr's own merge (doc 03 §3.1).
+- [ ] **U-Ext.3** Automatic fallback to rrr's own recipe when the extension is unsupported or fails;
+  the mode UI is identical either way.
+- [ ] **U-Ext.4** Handle the extension session's restricted control set (often no manual control /
+  limited zoom) without breaking the normal session path.
+  Sign-off: ____ / ____ / ____
+
+### Phase U-Frag — Prove "every phone": the device matrix  *(ongoing)*
+**Exit gate:** the matrix below passes on ≥ 3 brands across LOW/MID/HIGH and at least one LIMITED or
+LEGACY device.
+
+- [ ] **U-Frag.1** Capability gating audit: manual exposure, RAW, extensions, vendor keys each shown
+  only on `SessionInfo.capabilities`, never inferred from brand.
+- [ ] **U-Frag.2** Stream-combination fallbacks (doc 02 §3.3) exercised on a non-vivo device until a
+  real `onConfigureFailed` is handled.
+- [ ] **U-Frag.3** LEGACY/LIMITED path: preview + plain photo + video work with reduced features and
+  no crash; unsupported modes are hidden, not broken.
+- [ ] **U-Frag.4** Buggy-HAL guards: orientation tag trusted per device (passthrough, doc 03 §3.2.4),
+  `abortCaptures` timeout path, dropped-frame timeout (design-review Phase 1.3).
+  Sign-off: ____ / ____ / ____
+
+## Step 4 — What am I missing?
+- Q2.2 colour management is subtle; if it gets expensive, the *passthrough* path (Q2.1) already fixes
+  colour for the common plain-photo case, so Q2.2 only has to be right for processed shots.
+- Extensions and RAW both change the session shape (doc 02) — don't let either regress the normal path.
+- A new "geotagging" setting (Q3.3) needs the location permission flow; keep it off by default and out
+  of the capture critical path.
+
+## Device test checklist (vivo phone + at least one other brand)
+1. HDR on a window-lit interior: no halos around the window frame; interior not flattened (Q1).
+2. HDR with hand motion: ghosting rejected → normal frame kept, not a smeared blend (Q1.2).
+3. Plain photo: pixel-identical to the HAL JPEG; EXIF `ExposureTime`/`ISO` present (Q2.1).
+4. Display-P3-capable device: processed photo isn't desaturated vs passthrough (Q2.2).
+5. ZSL device: shutter-to-next-shutter faster with ZSL on; no artifacts (Q3.1).
+6. Extension Night on a phone that supports it: output differs from rrr's own merge and matches the
+   stock night look; on a phone without it, rrr's merge runs (U-Ext).
+7. A LIMITED/LEGACY device: preview + photo + video work; Pro/RAW/extension entries hidden (U-Frag).
+
+## Production risks
+- Q1 changes the fused pixels — risk of a *different* wrong look. Mitigation: JVM halo/contrast tests
+  + device A/B before replacing the current merge; keep the old path behind the fallback until signed off.
+- U-Ext opens a different session type — risk of breaking the normal session. Mitigation: separate
+  recipe + session path, automatic fallback, never the default until verified.
+
+## Rollback
+One commit per phase step; `git revert <sha>`. No data migrations. Q1 keeps the normal frame on any
+fusion/alignment failure, so a bad merge can never lose the shot.
+
+## Change log
+- 2026-10-23 — Plan written from the vivo teardown (doc 05). Nothing coded yet.
