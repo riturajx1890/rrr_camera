@@ -62,6 +62,11 @@ every target ≥ 48 dp; a photo taken with the phone sideways displays upright.
     (`ModeSwipeTest` 7, `ZoomPresetsTest` 8) pass; full suite + lint clean. **Remaining:** morphing
     shutter, thumbnail capture animation. **Device check pending** (swipe all four modes, stops at
     ends, not triggered by tap-to-focus; flip spins; tele phone shows 3x/6x, UW shows 0.6x).
+  - 2026-10-23 device (vivo): zoom pill shows 0.6x / 1x / 2x / 3x / 6x ✅. **Swipe-to-change-mode
+    fails:** a horizontal swipe on the preview does nothing. `Modifier.modeSwipe` sits on the box
+    around `Viewfinder`, and Viewfinder's own pointer handling (tap / long-press / pinch) gets the
+    events first and consumes single-finger drags. Fix: detect the swipe inside Viewfinder's
+    gesture handler (one-finger horizontal drag → mode), or observe in the Initial pass.
 - [ ] U2.3 Exposure sun slider beside the focus ring; single toast pill.
 - [ ] U2.4 Icons rotate with the phone; `JPEG_ORIENTATION` from device orientation.
 - [ ] U2.5 Hide RAW toggle until RAW exists; settings sheet + gallery on tokens.

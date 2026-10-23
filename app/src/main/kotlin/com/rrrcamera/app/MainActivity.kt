@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rrrcamera.app.core.constants.AppStrings
@@ -44,7 +43,6 @@ import com.rrrcamera.app.viewmodel.FilterViewModel
 import com.rrrcamera.app.viewmodel.GalleryViewModel
 import com.rrrcamera.app.viewmodel.SettingsViewModel
 import com.rrrcamera.app.viewmodel.VideoViewModel
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -102,13 +100,6 @@ class MainActivity : ComponentActivity() {
 
     private var hasCameraPermission by mutableStateOf(false)
 
-    // Polled by the splash screen (see onCreate) — true once
-    // DeviceCameraCache.warm() finishes, so the splash stays up for exactly
-    // that work and no longer. @Volatile since it's written from a
-    // lifecycleScope coroutine and read by the splash system's own polling.
-    @Volatile
-    private var deviceInfoReady = false
-
     private val requestPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         // CAMERA is absent from grants when only a different permission was asked for.
         hasCameraPermission = grants[Manifest.permission.CAMERA]
@@ -120,11 +111,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        splashScreen.setKeepOnScreenCondition { !deviceInfoReady }
-        lifecycleScope.launch {
-            DeviceCameraCache.warm(applicationContext)
-            deviceInfoReady = true
-        }
+        // AppContainer started DeviceCameraCache.warm() at process start; the
+        // splash stays up for exactly that work and no longer. A recreated
+        // Activity finds it already done.
+        splashScreen.setKeepOnScreenCondition { !DeviceCameraCache.warmed.value }
 
         hasCameraPermission =
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

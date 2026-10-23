@@ -23,6 +23,12 @@ enum class VideoQuality {
     UHD
 }
 
+/**
+ * Read-only combined view of [CameraIntent] + [SessionInfo] + [SessionConfig]
+ * for the screens and use cases that read one object (design-review Phase
+ * 2.2). Nothing writes it: CameraRepositoryImpl rebuilds it from the three
+ * sources with [of]. Phase 3 moves the readers onto the sources and removes it.
+ */
 data class CameraConfig(
     val lens: Lens = Lens.MAIN,
     val mode: CaptureMode = CaptureMode.PHOTO,
@@ -53,4 +59,34 @@ data class CameraConfig(
     val exposureMax: Int = 6,
     /** EV per exposureCompensation index (CONTROL_AE_COMPENSATION_STEP), from CameraOpenInfo — lets the UI convert its EV-based slider range into index units. */
     val exposureStep: Float = 1f / 3f
-)
+) {
+    companion object {
+        /** Before the first open, [info] is null and the session-reported fields keep their defaults. */
+        fun of(intent: CameraIntent, session: SessionConfig, info: SessionInfo?): CameraConfig {
+            val base = CameraConfig(
+                lens = intent.lens,
+                mode = intent.mode,
+                resolution = Resolution(4000, 3000),
+                videoQuality = intent.videoQuality,
+                videoFps = intent.videoFps,
+                flashMode = intent.flashMode,
+                stabilizationEnabled = intent.stabilizationEnabled,
+                zoomRatio = intent.zoomRatio,
+                jpegQuality = intent.jpegQuality,
+                activeCameraId = session.cameraId,
+                exposureCompensation = intent.exposureCompensation
+            )
+            return if (info == null) base else base.copy(
+                zoomMinRatio = info.zoomMinRatio,
+                zoomMaxRatio = info.zoomMaxRatio,
+                availableZoomRatios = info.availableZoomRatios,
+                sensorOrientation = info.sensorOrientation,
+                previewBufferWidth = info.previewWidth,
+                previewBufferHeight = info.previewHeight,
+                exposureMin = info.exposureMin,
+                exposureMax = info.exposureMax,
+                exposureStep = info.exposureStep
+            )
+        }
+    }
+}

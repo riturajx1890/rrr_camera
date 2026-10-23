@@ -3,6 +3,7 @@ package com.rrrcamera.app
 import android.content.Context
 import android.util.Log
 import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.core.utils.DeviceCapability
 import com.rrrcamera.app.core.utils.DeviceTier
 import com.rrrcamera.app.data.repository.CameraRepositoryImpl
@@ -38,12 +39,19 @@ class AppContainer(context: Context) {
     /** Outlives every screen; used for work that must finish even if no UI is collecting. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    init {
+        // First in the init order (doc 04 §5): the splash waits on this, and only on this.
+        appScope.launch { DeviceCameraCache.warm(appContext) }
+    }
+
     // Shared by both camera ViewModels: VideoViewModel records against the
     // same open session CameraViewModel binds.
     val cameraEngine by lazy { CameraEngine(appContext) }
     val galleryRepository by lazy { GalleryRepositoryImpl(appContext) }
     val settingsRepository by lazy { SettingsRepositoryImpl(appContext) }
-    val cameraRepository by lazy { CameraRepositoryImpl(appContext, cameraEngine, galleryRepository) }
+    val cameraRepository by lazy {
+        CameraRepositoryImpl(appContext, cameraEngine, galleryRepository, settingsRepository, appScope)
+    }
 
     val deviceTier by lazy { DeviceCapability.overallTier(appContext) }
 

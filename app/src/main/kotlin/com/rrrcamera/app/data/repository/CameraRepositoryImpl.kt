@@ -6,69 +6,121 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import com.rrrcamera.app.camera.CameraEngine
-import com.rrrcamera.app.camera.LensDetector
 import com.rrrcamera.app.camera.RecordingEvent
 import com.rrrcamera.app.camera.RecordingResult
 import com.rrrcamera.app.camera.decodeUprightJpeg
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.core.utils.DeviceCameraCache
-import com.rrrcamera.app.core.utils.Resolution
 import com.rrrcamera.app.data.model.CameraConfig
+import com.rrrcamera.app.data.model.CameraIntent
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.Lens
+import com.rrrcamera.app.data.model.SessionConfig
+import com.rrrcamera.app.data.model.SessionInfo
 import com.rrrcamera.app.data.model.VideoQuality
+import com.rrrcamera.app.data.model.sessionConfigFor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM_RATIO = 10f
 
+/**
+ * Holds the three kinds of camera state apart (design doc 01 §4.2):
+ * [intent] is what the user asked for, [sessionInfo] is what the open
+ * session reported, and [sessionConfig] is derived from the intent alone —
+ * so nothing an open reports can trigger another open.
+ *
+ * All state is written on Main: the setters are called from the UI, the
+ * open/close calls from viewModelScope, and the two collectors below run on
+ * Main.immediate.
+ */
 class CameraRepositoryImpl(
     private val context: Context,
     private val cameraEngine: CameraEngine,
-    private val galleryRepository: GalleryRepository
+    private val galleryRepository: GalleryRepository,
+    settingsRepository: SettingsRepository,
+    scope: CoroutineScope
 ) : CameraRepository {
 
-    private val _config = MutableStateFlow(CameraConfig(resolution = Resolution(4000, 3000)))
+    private val intent = MutableStateFlow(CameraIntent())
+    private val sessionInfo = MutableStateFlow<SessionInfo?>(null)
+
+    private val frontCameraId: String? by lazy { findFrontCameraId() }
+
+    private val _sessionConfig = MutableStateFlow(computeSessionConfig())
+    override val sessionConfig: StateFlow<SessionConfig> = _sessionConfig.asStateFlow()
+
+    private val _config = MutableStateFlow(CameraConfig.of(intent.value, _sessionConfig.value, null))
     override val config: StateFlow<CameraConfig> = _config.asStateFlow()
 
     // The camera whose session is actually open right now — set only after
-    // open() succeeds, cleared on pause. Differs from _config.activeCameraId
+    // open() succeeds, cleared on pause. Differs from sessionConfig.cameraId
     // (the lens we WANT open) during a lens-crossing reopen.
     private var openedCameraId: String? = null
 
     private val _sessionGeneration = MutableStateFlow(0)
     override val sessionGeneration: StateFlow<Int> = _sessionGeneration.asStateFlow()
 
-    override suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
-        // Seed activeCameraId from the current zoomRatio BEFORE the very
-        // first open (rather than leaving it null until the user first
-        // touches zoom) — see CameraConfig.activeCameraId's own doc comment
-        // for why: otherwise the first zoom interaction would flip it from
-        // null to a concrete id even when it resolves to the same physical
-        // lens already open, which Viewfinder's LaunchedEffect would then
-        // treat as a real lens change and trigger a pointless reopen.
-        if (_config.value.lens != Lens.FRONT && _config.value.activeCameraId == null) {
-            LensDetector.bestLensFor(_config.value.zoomRatio, DeviceCameraCache.backLenses)?.let { bestLens ->
-                _config.update { it.copy(activeCameraId = bestLens.cameraId) }
+    init {
+        // The lens list is empty until DeviceCameraCache.warm() finishes, which
+        // can be after this repository is built; recompute once it has.
+        scope.launch(Dispatchers.Main.immediate) {
+            DeviceCameraCache.warmed.collect { if (it) refresh() }
+        }
+        // Settings flow one way (design doc 01 §4.3, problem A4): DataStore ->
+        // here. ViewModels only write DataStore; they no longer also set the
+        // camera, so there is one source of truth and one path.
+        scope.launch(Dispatchers.Main.immediate) {
+            settingsRepository.settings.collect { s ->
+                cameraEngine.setJpegQuality(s.jpegQuality)
+                updateIntent {
+                    it.copy(
+                        jpegQuality = s.jpegQuality,
+                        videoQuality = s.videoQuality,
+                        videoFps = s.videoFps,
+                        stabilizationEnabled = s.stabilizationEnabled
+                    )
+                }
             }
         }
+    }
 
-        val cameraId = resolveCameraId()
+    private fun computeSessionConfig(): SessionConfig {
+        val wanted = intent.value
+        val front = if (wanted.lens == Lens.FRONT) frontCameraId else null
+        return sessionConfigFor(wanted, DeviceCameraCache.backLenses, front)
+    }
+
+    private fun refresh() {
+        _sessionConfig.value = computeSessionConfig()
+        _config.value = CameraConfig.of(intent.value, _sessionConfig.value, sessionInfo.value)
+    }
+
+    private fun updateIntent(change: (CameraIntent) -> CameraIntent) {
+        intent.update(change)
+        refresh()
+    }
+
+    override suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
+        val wanted = intent.value
+        val cameraId = _sessionConfig.value.cameraId
         // open() closes the current session first — nothing is open until it returns.
         openedCameraId = null
         _sessionGeneration.update { it + 1 }
         val info = cameraEngine.open(
             cameraId = cameraId,
-            mode = _config.value.mode,
-            flashMode = _config.value.flashMode,
-            jpegQuality = _config.value.jpegQuality,
-            videoFps = _config.value.videoFps,
-            stabilizationEnabled = _config.value.stabilizationEnabled,
+            mode = wanted.mode,
+            flashMode = wanted.flashMode,
+            jpegQuality = wanted.jpegQuality,
+            videoFps = wanted.videoFps,
+            stabilizationEnabled = wanted.stabilizationEnabled,
             surfaceTexture = surfaceTexture,
             previewViewWidth = previewWidth,
             previewViewHeight = previewHeight
@@ -76,36 +128,36 @@ class CameraRepositoryImpl(
 
         // Exposure compensation doesn't carry over an open() — re-apply so it
         // survives a lens/mode switch instead of silently resetting to 0.
-        cameraEngine.setExposureCompensation(_config.value.exposureCompensation)
+        cameraEngine.setExposureCompensation(intent.value.exposureCompensation)
 
-        val isFront = _config.value.lens == Lens.FRONT
+        val isFront = wanted.lens == Lens.FRONT
         val backLenses = DeviceCameraCache.backLenses
         val zoomMin = if (isFront || backLenses.isEmpty()) 1f else backLenses.minOf { it.zoomRatio }
         val zoomMax = if (isFront) 1f else MAX_ZOOM_RATIO
         val availableRatios = if (isFront) listOf(1f) else backLenses.map { it.zoomRatio }.distinct().sorted()
-        val clampedZoom = _config.value.zoomRatio.coerceIn(zoomMin, zoomMax)
+        val clampedZoom = intent.value.zoomRatio.coerceIn(zoomMin, zoomMax)
         // A fresh open() resets the engine's CONTROL_ZOOM_RATIO, so re-seed it
-        // relative to the lens this call actually opened (cameraId) — not
-        // bestLensFor(clampedZoom), which can differ if the user dragged
+        // relative to the lens this call actually opened (cameraId) — not the
+        // lens for the current ratio, which can differ if the user dragged
         // across a lens boundary while this open was in flight.
         openedCameraId = cameraId
         val openedLensRatio = if (isFront) 1f else ZoomMath.lensRatio(cameraId, backLenses)
         cameraEngine.setZoomRatio(ZoomMath.relativeZoom(clampedZoom, openedLensRatio))
 
-        _config.update {
-            it.copy(
-                zoomRatio = clampedZoom,
-                zoomMinRatio = zoomMin,
-                zoomMaxRatio = zoomMax,
-                availableZoomRatios = availableRatios,
-                sensorOrientation = info.sensorOrientation,
-                previewBufferWidth = info.previewWidth,
-                previewBufferHeight = info.previewHeight,
-                exposureMin = info.exposureMin,
-                exposureMax = info.exposureMax,
-                exposureStep = info.exposureStep
-            )
-        }
+        sessionInfo.value = SessionInfo(
+            cameraId = cameraId,
+            isFront = isFront,
+            sensorOrientation = info.sensorOrientation,
+            previewWidth = info.previewWidth,
+            previewHeight = info.previewHeight,
+            exposureMin = info.exposureMin,
+            exposureMax = info.exposureMax,
+            exposureStep = info.exposureStep,
+            zoomMinRatio = zoomMin,
+            zoomMaxRatio = zoomMax,
+            availableZoomRatios = availableRatios
+        )
+        updateIntent { it.copy(zoomRatio = clampedZoom) }
     }
 
     override val isRecording: StateFlow<Boolean> = cameraEngine.isRecording
@@ -124,7 +176,7 @@ class CameraRepositoryImpl(
         val bitmap = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
             ?: error("Could not decode captured JPEG")
         try {
-            galleryRepository.createPendingPhoto(displayName, bitmap, _config.value.jpegQuality)
+            galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality)
         } finally {
             bitmap.recycle()
         }
@@ -134,81 +186,63 @@ class CameraRepositoryImpl(
     // dropping any AE/AF lock or manual focus — hence the generation bumps.
     override suspend fun startVideoRecording(): Result<Unit> = runCatching {
         _sessionGeneration.update { it + 1 }
-        val (width, height) = _config.value.videoQuality.toDimensions()
+        val wanted = intent.value
+        val (width, height) = wanted.videoQuality.toDimensions()
         cameraEngine.startVideoRecording(
             width = width,
             height = height,
-            fps = _config.value.videoFps,
+            fps = wanted.videoFps,
             useH265 = true,
-            stabilizationEnabled = _config.value.stabilizationEnabled,
+            stabilizationEnabled = wanted.stabilizationEnabled,
             audioEnabled = true
         )
     }
 
     override suspend fun stopVideoRecording(): Result<RecordingResult> = runCatching {
         _sessionGeneration.update { it + 1 }
-        cameraEngine.stopVideoRecording(_config.value.mode, _config.value.videoFps, _config.value.stabilizationEnabled)
+        val wanted = intent.value
+        cameraEngine.stopVideoRecording(wanted.mode, wanted.videoFps, wanted.stabilizationEnabled)
     }
 
     override fun setMode(mode: CaptureMode) {
-        _config.update { it.copy(mode = mode) }
+        updateIntent { it.copy(mode = mode) }
     }
 
     override fun switchLens(lens: Lens) {
-        _config.update { it.copy(lens = lens, activeCameraId = if (lens == Lens.FRONT) null else it.activeCameraId) }
+        updateIntent { it.copy(lens = lens) }
     }
 
     override fun setFlashMode(mode: FlashMode) {
-        _config.update { it.copy(flashMode = mode) }
+        updateIntent { it.copy(flashMode = mode) }
         cameraEngine.setFlashMode(mode)
     }
 
-    override fun setVideoQuality(quality: VideoQuality) {
-        _config.update { it.copy(videoQuality = quality) }
-    }
-
-    override fun setVideoFps(fps: Int) {
-        _config.update { it.copy(videoFps = fps) }
-    }
-
-    override fun setStabilizationEnabled(enabled: Boolean) {
-        _config.update { it.copy(stabilizationEnabled = enabled) }
-    }
-
-    override fun setJpegQuality(value: Int) {
-        _config.update { it.copy(jpegQuality = value) }
-        cameraEngine.setJpegQuality(value)
-    }
-
     override fun setExposureCompensation(value: Int) {
-        _config.update { it.copy(exposureCompensation = value) }
+        updateIntent { it.copy(exposureCompensation = value) }
         cameraEngine.setExposureCompensation(value)
     }
 
-    // Picking a different physical lens as the ratio crosses into its range
-    // (see LensDetector.bestLensFor) updates activeCameraId, which
-    // Viewfinder's LaunchedEffect picks up to trigger a real reopen against
-    // that camera id.
+    // A ratio that falls on a different physical lens (LensDetector.bestLensFor)
+    // changes sessionConfig.cameraId, which Viewfinder picks up as a reopen
+    // against that camera.
     //
     // The crossing check is against openedCameraId (the session that's really
-    // open), not activeCameraId: activeCameraId flips to the new lens on the
-    // first crossing event, so comparing against it made every later drag
-    // event before the reopen look "not crossing" and sent a new-lens ratio
-    // to the old session (e.g. 3.3/3 = 1.1 on the main lens). While a
-    // crossing is pending nothing is sent — bindPreview re-seeds the zoom on
-    // the new session.
+    // open), not the wanted lens: that flips on the first crossing event, so
+    // comparing against it made every later drag event before the reopen look
+    // "not crossing" and sent a new-lens ratio to the old session (e.g.
+    // 3.3/3 = 1.1 on the main lens). While a crossing is pending nothing is
+    // sent — bindPreview re-seeds the zoom on the new session.
     override fun setZoomRatio(ratio: Float) {
-        val clamped = ratio.coerceIn(_config.value.zoomMinRatio, _config.value.zoomMaxRatio)
+        val info = sessionInfo.value
+        val clamped = ratio.coerceIn(info?.zoomMinRatio ?: 1f, info?.zoomMaxRatio ?: 1f)
         val plan = ZoomMath.plan(
             absoluteRatio = clamped,
             lenses = DeviceCameraCache.backLenses,
             openedCameraId = openedCameraId,
-            isFront = _config.value.lens == Lens.FRONT
+            isFront = intent.value.lens == Lens.FRONT
         )
         plan.engineRatio?.let { cameraEngine.setZoomRatio(it) }
-        _config.update {
-            it.copy(zoomRatio = clamped, activeCameraId = plan.targetLens?.cameraId ?: it.activeCameraId)
-        }
+        updateIntent { it.copy(zoomRatio = clamped) }
     }
 
     override fun focusAt(x: Float, y: Float) {
@@ -226,14 +260,7 @@ class CameraRepositoryImpl(
         cameraEngine.setFocusDistance(distance)
     }
 
-    private fun resolveCameraId(): String {
-        if (_config.value.lens == Lens.FRONT) return frontCameraId() ?: "1"
-        return _config.value.activeCameraId
-            ?: LensDetector.bestLensFor(_config.value.zoomRatio, DeviceCameraCache.backLenses)?.cameraId
-            ?: "0"
-    }
-
-    private fun frontCameraId(): String? {
+    private fun findFrontCameraId(): String? {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         return manager.cameraIdList.firstOrNull { id ->
             manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT

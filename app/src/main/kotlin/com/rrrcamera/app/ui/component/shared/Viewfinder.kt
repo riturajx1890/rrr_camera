@@ -25,7 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.rrrcamera.app.data.model.CaptureMode
+import com.rrrcamera.app.data.model.SurfaceToken
 import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.viewmodel.CameraViewModel
 
@@ -39,8 +39,13 @@ fun Viewfinder(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val config by cameraViewModel.config.collectAsStateWithLifecycle()
+    val sessionConfig by cameraViewModel.sessionConfig.collectAsStateWithLifecycle()
 
-    var surfaceTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
+    // One token per SurfaceTexture instance (design doc 02 §3.6). A size
+    // change keeps the token: Video's 16:9 frame resizes the view right after
+    // the mode change that already reopens, and a new token there would
+    // open the camera twice per Photo↔Video switch.
+    var surfaceToken by remember { mutableStateOf<SurfaceToken?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // Bumped on ON_RESUME to force the camera-(re)open LaunchedEffect below
     // to re-run even though none of its other keys changed — raw Camera2 has
@@ -52,8 +57,8 @@ fun Viewfinder(
         TextureView(context).apply {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                    surfaceTexture = st
                     viewSize = IntSize(width, height)
+                    surfaceToken = SurfaceToken(st, width, height)
                 }
 
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
@@ -63,7 +68,7 @@ fun Viewfinder(
                 // false = we release it, not the TextureView: only after the
                 // camera session that draws into it has closed (design doc 02 §3.6).
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                    surfaceTexture = null
+                    surfaceToken = null
                     cameraViewModel.releaseSurface(st)
                     return false
                 }
@@ -73,27 +78,15 @@ fun Viewfinder(
         }
     }
 
-    // Re-keyed only on what changes the session CameraEngine.open builds:
-    // which physical camera (lens/activeCameraId), mode (different session
-    // shape for video), and — in Video mode only — fps/stabilization, which
-    // are baked into the preview request. jpegQuality is a still-request
-    // setting and video quality is read when recording starts, so neither
-    // needs a reopen (before, the first settings emission at cold start
-    // reopened the camera a second time; design doc 02 L1).
-    val isVideo = config.mode == CaptureMode.VIDEO
-    LaunchedEffect(
-        lifecycleOwner,
-        surfaceTexture,
-        resumeTrigger,
-        config.lens,
-        config.mode,
-        if (isVideo) config.videoFps else null,
-        if (isVideo) config.stabilizationEnabled else null,
-        config.activeCameraId
-    ) {
-        val texture = surfaceTexture ?: return@LaunchedEffect
+    // The camera (re)opens when the session it needs changes or the surface
+    // is replaced — nothing else (design doc 01 §4.2). SessionConfig is
+    // derived from what the user asked for only, so what an open reports
+    // can't re-key this (that reopened the camera twice at cold start), and
+    // controls like JPEG quality, flash or EV never reach it.
+    LaunchedEffect(lifecycleOwner, surfaceToken, resumeTrigger, sessionConfig) {
+        val token = surfaceToken ?: return@LaunchedEffect
         if (viewSize.width == 0 || viewSize.height == 0) return@LaunchedEffect
-        cameraViewModel.startCamera(texture, viewSize.width, viewSize.height)
+        cameraViewModel.startCamera(token.surfaceTexture, viewSize.width, viewSize.height)
     }
 
     LaunchedEffect(viewSize, config.sensorOrientation, config.previewBufferWidth, config.previewBufferHeight, config.lens) {

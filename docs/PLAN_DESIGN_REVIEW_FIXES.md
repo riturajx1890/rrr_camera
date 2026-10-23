@@ -81,7 +81,7 @@ Each finding against today's code. "Design" = only a doc problem; "Code" = also 
 **Exit gate:** dark-mode toggle with the camera open → one engine (identity hash in logcat); cold start logs exactly one `open(`; trim during Portrait inference → no crash.
 
 - [x] 2.1 `AppContainer` in `RRRCameraApplication` with the lifecycle in doc 04 §5; `onTrimMemory` → `ModelHost.evict()` for models no queued job needs.
-- [ ] 2.2 Split `CameraConfig` → `CameraIntent` / `SessionConfig` / `SessionInfo` + `SurfaceToken`. Settings one-direction.
+- [x] 2.2 Split `CameraConfig` → `CameraIntent` / `SessionConfig` / `SessionInfo` + `SurfaceToken`. Settings one-direction.
 - [ ] 2.3 `CameraDevicePort` interface + `FakeCameraDevice` that can delay, reorder and duplicate callbacks.
 
 #### Phase 2 — 5W + H (2026-10-23)
@@ -162,6 +162,26 @@ per step; no data or settings migration (DataStore keys unchanged).
 here it just carries identity, release stays where Phase 1.9 put it. (2) Process-death restore:
 `CameraIntent` isn't saved across process death today either — unchanged, logged. (3) The "one
 engine" gate is already true by accident (see evidence); the container makes it true by design.
+
+#### Phase 2 — results (2026-10-23)
+- **2.1** (`f998608`): one `engine@` line through dark mode ×4 (vivo) and dark mode + font scale
+  (API 28 emulator), same pid, camera stays open. Trim: Home during a Portrait shot → photo saved,
+  "evicting 3 model host(s)", next Portrait reloads the models and succeeds (emulator; inference
+  there is ~1 s so the eviction landed just after it — the overlap itself is `ModelHostTest`).
+- **2.2**: **cold start opened the camera twice** before (emulator: two `open(` 70 ms apart — the
+  first open wrote `activeCameraId`, which re-keyed the Viewfinder effect). Now `SessionConfig` is
+  derived from `CameraIntent` only; vivo: cold start = 1 CONNECT, 3 of 3. Reopens per action
+  (vivo CONNECT deltas): JPEG quality +0, flash +0, Photo→Night→Portrait→Photo +0 each (**they all
+  reopened before** — the engine builds the same session for every photo mode), zoom 1x→2x +0,
+  2x→3x (tele) +1, 3x→1x +1, Photo→Video +1, Video→Photo +1, Video fps 30→60 +1. Portrait shot
+  after a no-reopen mode switch: saved. *Tests:* `SessionConfigTest` 6 cases; 156 unit tests pass.
+  Deviation from doc 02 §3.6: a view **size** change keeps the SurfaceToken (Video's 16:9 resize
+  follows the mode change that already reopens; a new token would open twice per switch).
+  `DeviceCameraCache.warm()` moved into `AppContainer` init (doc 04 §5); the splash waits on its
+  `warmed` flow.
+- **Found, not fixed (U2):** swipe-to-change-mode does nothing on device — `Modifier.modeSwipe` is on
+  the box around the Viewfinder, whose own gesture detector consumes single-finger drags first.
+  Logged in PLAN_UI_REDESIGN U2.2.
 
 ### Phase 3 — Session controller (doc 02)
 **Exit gate:** doc 02 §5 JVM race cases 1–7 pass; device checks 02 §5.1–6 pass.

@@ -8,11 +8,15 @@ import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.Lens
-import com.rrrcamera.app.data.model.VideoQuality
+import com.rrrcamera.app.data.model.SessionConfig
 import kotlinx.coroutines.flow.StateFlow
 
 interface CameraRepository {
+    /** Read-only combined view for the screens — see CameraConfig. */
     val config: StateFlow<CameraConfig>
+
+    /** What the open session must be. The camera reopens when this changes (or the surface is replaced), never otherwise. */
+    val sessionConfig: StateFlow<SessionConfig>
 
     suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int)
 
@@ -47,10 +51,8 @@ interface CameraRepository {
     fun setMode(mode: CaptureMode)
     fun switchLens(lens: Lens)
     fun setFlashMode(mode: FlashMode)
-    fun setVideoQuality(quality: VideoQuality)
-    fun setVideoFps(fps: Int)
-    fun setStabilizationEnabled(enabled: Boolean)
-    fun setJpegQuality(value: Int)
+    // JPEG quality and the video settings have no setter here: they come
+    // from SettingsRepository only (design doc 01 §4.3).
     fun setExposureCompensation(value: Int)
     fun setZoomRatio(ratio: Float)
     /**

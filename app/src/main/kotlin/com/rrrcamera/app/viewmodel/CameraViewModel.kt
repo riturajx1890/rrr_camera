@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rrrcamera.app.data.model.AppSettings
 import com.rrrcamera.app.data.model.CameraConfig
+import com.rrrcamera.app.data.model.SessionConfig
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import com.rrrcamera.app.data.model.HdrMode
@@ -59,32 +60,15 @@ class CameraViewModel(
     // rather than tracking a second, disconnected "selected mode" here.
     val config: StateFlow<CameraConfig> = cameraRepository.config
 
-    // Single bundled settings object, same pass-through pattern as config
-    // above — HDR mode, timer, grid, JPEG quality, and the video defaults
-    // all read from here now (Step 36/37), replacing what used to be
-    // separate in-memory-only MutableStateFlows reset on every process
-    // death. Eagerly collected (not WhileSubscribed) so the init block below
-    // can apply persisted values into cameraRepository even while no UI is
-    // observing this ViewModel yet.
+    /** Viewfinder reopens the camera on this (and a new surface) only — see SessionConfig. */
+    val sessionConfig: StateFlow<SessionConfig> = cameraRepository.sessionConfig
+
+    // HDR mode, timer, grid, JPEG quality and the video defaults, persisted
+    // in DataStore. Read-only here: the camera repository collects the same
+    // settings itself, so writing them is all a setter below does (one
+    // direction, design doc 01 §4.3).
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
-
-    init {
-        // DataStore is async — CameraConfig starts from its own hardcoded
-        // defaults (CameraRepositoryImpl) until this first real emission
-        // arrives, then stays synced afterward. cameraEngine.setXxx calls
-        // are cheap no-ops when the value hasn't actually changed (the
-        // underlying StateFlow skips re-emitting an equal CameraConfig), so
-        // no extra guard is needed here to avoid redundant rebinds.
-        viewModelScope.launch {
-            settings.collect { s ->
-                cameraRepository.setStabilizationEnabled(s.stabilizationEnabled)
-                cameraRepository.setVideoQuality(s.videoQuality)
-                cameraRepository.setVideoFps(s.videoFps)
-                cameraRepository.setJpegQuality(s.jpegQuality)
-            }
-        }
-    }
 
     private val _isCapturing = MutableStateFlow(false)
     val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
@@ -368,29 +352,23 @@ class CameraViewModel(
         cameraRepository.setFlashMode(next)
     }
 
-    // Also written to settingsRepository, not just cameraRepository — video
-    // quality/fps/stabilization are persisted settings now (Step 36), and
-    // this is the same quick in-camera picker (VideoResolutionPicker /
-    // VideoControlsBar) SettingsScreen's ResolutionSetting/FpsSetting/
-    // StabilizationSetting edit too. Writing cameraRepository directly
-    // first keeps the live session responsive instead of waiting on the
-    // settings StateFlow's next emission to come back around.
+    // Persisted settings: written to DataStore only. The camera repository
+    // collects them and the live session follows one emission later (a few
+    // ms) — the old extra direct write was a second path that, at cold
+    // start, reopened the camera (design doc 01 §4.3, A4).
     fun setVideoQuality(quality: VideoQuality) {
         Log.d(TAG, "setVideoQuality: $quality")
-        cameraRepository.setVideoQuality(quality)
         viewModelScope.launch { settingsRepository.setVideoQuality(quality) }
     }
 
     fun setVideoFps(fps: Int) {
         Log.d(TAG, "setVideoFps: $fps")
-        cameraRepository.setVideoFps(fps)
         viewModelScope.launch { settingsRepository.setVideoFps(fps) }
     }
 
     fun toggleStabilization() {
         val next = !cameraRepository.config.value.stabilizationEnabled
         Log.d(TAG, "toggleStabilization: -> $next")
-        cameraRepository.setStabilizationEnabled(next)
         viewModelScope.launch { settingsRepository.setStabilizationEnabled(next) }
     }
 
