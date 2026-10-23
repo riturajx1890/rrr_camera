@@ -1,0 +1,117 @@
+package com.rrrcamera.app
+
+import android.content.Context
+import android.util.Log
+import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.core.utils.DeviceCapability
+import com.rrrcamera.app.core.utils.DeviceTier
+import com.rrrcamera.app.data.repository.CameraRepositoryImpl
+import com.rrrcamera.app.data.repository.GalleryRepositoryImpl
+import com.rrrcamera.app.data.repository.SettingsRepositoryImpl
+import com.rrrcamera.app.ml.DepthEstimator
+import com.rrrcamera.app.ml.NightDenoiser
+import com.rrrcamera.app.ml.SceneClassifier
+import com.rrrcamera.app.ml.SegmentationEngine
+import com.rrrcamera.app.ml.SuperResEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+private const val TAG = "AppContainer"
+
+/**
+ * The app's object graph, one per process (design doc 01 §4.1, doc 04 §5).
+ * It used to be `by lazy` fields on MainActivity, so any Activity
+ * recreation (dark mode, locale, font size — the portrait lock doesn't stop
+ * these) had its own graph, while the retained ViewModels kept the first.
+ *
+ * Every member is lazy: building the container loads nothing, and a plain
+ * photo never waits on an ML model. There is no production shutdown — the
+ * container lives as long as the process; memory pressure only evicts
+ * models ([evictModels]).
+ */
+class AppContainer(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    /** Outlives every screen; used for work that must finish even if no UI is collecting. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // Shared by both camera ViewModels: VideoViewModel records against the
+    // same open session CameraViewModel binds.
+    val cameraEngine by lazy { CameraEngine(appContext) }
+    val galleryRepository by lazy { GalleryRepositoryImpl(appContext) }
+    val settingsRepository by lazy { SettingsRepositoryImpl(appContext) }
+    val cameraRepository by lazy { CameraRepositoryImpl(appContext, cameraEngine, galleryRepository) }
+
+    val deviceTier by lazy { DeviceCapability.overallTier(appContext) }
+
+    // Native threads per interpreter. Coroutine parallelism doesn't cap
+    // LiteRT's own thread pool, and 4 threads per model competed with the
+    // camera thread and RenderThread on smaller devices (design doc 04 §3).
+    // Starting values — tune from Perfetto traces.
+    private val mlThreads by lazy { if (deviceTier == DeviceTier.HIGH) 4 else 2 }
+
+    // Heavy ML models (MiDaS memory-maps ~63MB). Each engine loads its model
+    // on first inference (ModelHost), not when constructed. segmentationEngine
+    // is shared between Portrait and scene detection (its person-mask
+    // coverage is also the PORTRAIT_SUBJECT signal — see SceneClassifier)
+    // rather than loading the model twice; ModelHost serialises the two.
+    // Held as Lazy objects so evictModels can skip engines never built.
+    private val lazySegmentation = lazy { SegmentationEngine(appContext, mlThreads) }
+    private val lazyDepth = lazy { DepthEstimator(appContext, mlThreads) }
+    private val lazyScene = lazy { SceneClassifier(appContext, mlThreads) }
+    val segmentationEngine by lazySegmentation
+    val depthEstimator by lazyDepth
+    val sceneClassifier by lazyScene
+
+    // Only one MIRNet precision variant exists (see NightDenoiser), so
+    // tier-gating means skipping the learned pass on LOW-tier devices —
+    // CaptureNightUseCase still produces the classical merge when null.
+    private val lazyDenoiser = lazy {
+        when (deviceTier) {
+            DeviceTier.LOW -> null
+            DeviceTier.MID, DeviceTier.HIGH -> NightDenoiser(appContext, mlThreads)
+        }
+    }
+    val nightDenoiser by lazyDenoiser
+
+    // Same tier-gating as nightDenoiser — CapturePhotoUseCase falls back to
+    // the plain digital zoom result when null.
+    private val lazySuperRes = lazy {
+        when (deviceTier) {
+            DeviceTier.LOW -> null
+            DeviceTier.MID, DeviceTier.HIGH -> SuperResEngine(appContext, mlThreads)
+        }
+    }
+    val superResEngine by lazySuperRes
+
+    // The Night merge holds one full-res pixel array per frame, so LOW tier
+    // is capped at 4 frames (design doc 03 §3.3); others are trimmed to the
+    // free heap at merge time (nightFramesThatFit).
+    val maxNightFrames by lazy { if (deviceTier == DeviceTier.LOW) 4 else 12 }
+
+    /**
+     * Closes every loaded model (design doc 04 §3). A model in use finishes
+     * its inference first — ModelHost.evict queues behind the lease — and
+     * the next lease reloads it, so a Portrait shot running when the app is
+     * backgrounded still completes. Models that were never loaded stay
+     * unloaded: only already-built engines are touched.
+     */
+    fun evictModels() {
+        val closers = buildList<suspend () -> Unit> {
+            if (lazySegmentation.isInitialized()) add { segmentationEngine.close() }
+            if (lazyDepth.isInitialized()) add { depthEstimator.close() }
+            if (lazyScene.isInitialized()) add { sceneClassifier.close() }
+            if (lazyDenoiser.isInitialized()) nightDenoiser?.let { engine -> add { engine.close() } }
+            if (lazySuperRes.isInitialized()) superResEngine?.let { engine -> add { engine.close() } }
+        }
+        if (closers.isEmpty()) return
+        Log.i(TAG, "evicting ${closers.size} model host(s)")
+        // One coroutine per model: a model mid-inference must not hold up the others.
+        closers.forEach { close ->
+            appScope.launch { runCatching { close() }.onFailure { Log.w(TAG, "evict failed: ${it.message}") } }
+        }
+    }
+}

@@ -80,9 +80,88 @@ Each finding against today's code. "Design" = only a doc problem; "Code" = also 
 ### Phase 2 — One graph, one session model (doc 01 §6 steps 2–4)
 **Exit gate:** dark-mode toggle with the camera open → one engine (identity hash in logcat); cold start logs exactly one `open(`; trim during Portrait inference → no crash.
 
-- [ ] 2.1 `AppContainer` in `RRRCameraApplication` with the lifecycle in doc 04 §5; `onTrimMemory` → `ModelHost.evict()` for models no queued job needs.
+- [x] 2.1 `AppContainer` in `RRRCameraApplication` with the lifecycle in doc 04 §5; `onTrimMemory` → `ModelHost.evict()` for models no queued job needs.
 - [ ] 2.2 Split `CameraConfig` → `CameraIntent` / `SessionConfig` / `SessionInfo` + `SurfaceToken`. Settings one-direction.
 - [ ] 2.3 `CameraDevicePort` interface + `FakeCameraDevice` that can delay, reorder and duplicate callbacks.
+
+#### Phase 2 — 5W + H (2026-10-23)
+| | |
+|---|---|
+| **What** | One object graph per process instead of per Activity; one session model where "what the user wants", "what the session is" and "what the open camera reports" are separate types; a test seam in front of Camera2 |
+| **Why** | Phase 3 (session controller) and Phase 4 (capture coordinator) are built on these three contracts. Today: models are never evicted on trim, settings reach the camera by two paths (A4), session results are written back into the same flow that decides reopens (A3), and nothing above `CameraEngine` can be tested without a phone (A9) |
+| **Where** | `RRRCameraApplication`, `MainActivity`, new `AppContainer`; `data/model/CameraConfig`, `CameraRepository(Impl)`, `CameraViewModel` settings sync, `Viewfinder` reopen keys; new `camera/CameraDevicePort`, test `FakeCameraDevice` |
+| **When** | Now; Phase 1 is committed (`4c69306`), check 3 still open but it doesn't touch these files |
+| **Who** | All users; owner signs off on the vivo phone |
+| **How (done)** | The exit gate above, measured with `dumpsys media.camera` CONNECT counts (vivo hides `Log.d`, so the engine identity line is `Log.i`) |
+
+#### Phase 2 — evidence (read-only)
+- `MainActivity` builds the whole graph as `by lazy` fields (engine, 3 repos, 5 ML engines, 9 use
+  cases, 5 ViewModel factories). No `configChanges` in the manifest, so a dark-mode / locale /
+  font-size change recreates the Activity. ViewModels survive and keep the first graph; only code
+  that reads the new Activity's lazies would get a second engine. Nothing does today, so this is a
+  latent bug, not a live one — the gate proves it stays that way.
+- `onTrimMemory` is wired nowhere; every engine has `close() = model.evict()` that nobody calls.
+- `CameraConfig` (17 fields) mixes intent (lens, mode, zoom, flash, EV, video quality/fps/stab,
+  JPEG quality), device facts (zoom range, available ratios) and session output (sensor
+  orientation, preview buffer size, EV range/step, activeCameraId). 15 files read it.
+- Settings: `CameraViewModel.init` copies DataStore into the repository; setters write both.
+- `CameraEngine` (1011 lines) has no interface. Tests: JUnit only, no `kotlinx-coroutines-test`.
+
+#### Phase 2 — plan (one commit per step)
+- **2.1 `AppContainer`.** New `AppContainer(app)` built in `RRRCameraApplication.onCreate`; every
+  `by lazy` moves there unchanged (same tier gating, same thread counts). `MainActivity` factories read
+  `(application as RRRCameraApplication).container`. The splash still waits only on
+  `DeviceCameraCache.warm()`. `onTrimMemory(UI_HIDDEN or higher)` → `container.evictModels()`:
+  evicts every `ModelHost`; a lease in progress finishes first (existing `ModelHost` contract), the
+  next lease reloads. No coordinator exists yet, so "models no queued job needs" = all of them, and
+  a running Portrait job keeps its lease. `CameraEngine` logs `Log.i("CameraEngine", "engine@<hash>")`
+  once at construction.
+  *Tests:* `AppContainerTest` isn't possible without Robolectric (it needs a Context) — the
+  container is a plain wiring class; the eviction contract is already covered by `ModelHostTest`
+  (evict waits for a lease, reload after evict). New: one `ModelHostTest` case for evict-during-lease
+  from a second coroutine while the lease suspends (the trim path).
+  *Device:* dark mode on/off ×3 with the camera open → one `engine@` line; `adb shell am send-trim-memory
+  <pkg> RUNNING_CRITICAL`/`UI_HIDDEN` during a Portrait shot → photo saved, no crash; next Portrait works.
+- **2.2 Split the config — minimal-blast-radius version.**
+  - New types in `data/model/`: `CameraIntent` (lens, mode, zoomRatio, flashMode,
+    exposureCompensation, videoQuality, videoFps, stabilizationEnabled, jpegQuality),
+    `SessionInfo` (cameraId, sensorOrientation, isFront, previewSize, exposure range + step,
+    zoom range, availableZoomRatios), `SessionConfig` (cameraId, template PREVIEW_PHOTO|RECORD,
+    previewSize, video fps/stabilisation only in RECORD) + pure `sessionConfigFor(intent, lenses,
+    viewSize)`, and `SurfaceToken(id, surfaceTexture, size)`.
+  - `CameraRepositoryImpl` holds `intent` and `sessionInfo` as two flows; `config` stays as a
+    **read-only combined view** for the 15 readers, so UI files don't change in this phase (Phase 3
+    rewrites them against the controller anyway).
+  - **Viewfinder's reopen effect is keyed on `SessionConfig` + `SurfaceToken` only** (replacing the
+    hand-picked list of 8 keys). That is the rule doc 02 §3.6 states, and it can't drift when a field
+    is added.
+  - **Settings one direction:** the repository collects `SettingsRepository` itself; the ViewModel
+    setters only write DataStore. The `init` sync block and the dual writes are deleted.
+  *Tests:* `SessionConfigTest` — jpegQuality / flash / EV / zoom within one lens don't change the
+  SessionConfig; lens crossing, mode Photo↔Video, and in Video fps/stabilisation do; a new
+  SurfaceToken with an equal config is still "different". Fails-before: the "jpegQuality doesn't
+  reopen" case is the bug fixed by hand in Phase 1.9 — now it's a rule.
+  *Device:* cold start → exactly one CONNECT; change JPEG quality / video fps in Photo mode → none;
+  fps in Video mode → one.
+- **2.3 `CameraDevicePort` + `FakeCameraDevice`.** Interface with today's engine surface
+  (`open`, `close`, `applyControls`-style setters, `captureStill`, start/stop recording, event
+  flows), every call carrying `gen` as doc 01 §4.5 says. `CameraEngine` implements it; the
+  repository depends on the port. `FakeCameraDevice` (test source set) records calls and can hold,
+  reorder, duplicate and delay callbacks. Adds `kotlinx-coroutines-test` (test-only) for virtual time.
+  *Tests:* `FakeCameraDeviceTest` (the fake does what the Phase 3 race tests will need) +
+  `CameraRepositoryTest` against the fake: stale-gen open result ignored, close during open, lens
+  crossing re-seeds zoom relative to the lens actually opened (the 2026-10-15 zoom bug, now testable
+  above the pure helper).
+
+**Production risk:** 2.2 changes when the camera reopens — a missed key means a stale session
+(e.g. wrong fps in Video), an extra key means a black flash. Mitigation: the SessionConfig tests
+are the reopen rules; device check per step. 2.1/2.3 are wiring only. **Rollback:** `git revert`
+per step; no data or settings migration (DataStore keys unchanged).
+
+**What am I missing?** (1) `SurfaceToken` ownership moves fully to the controller only in Phase 3;
+here it just carries identity, release stays where Phase 1.9 put it. (2) Process-death restore:
+`CameraIntent` isn't saved across process death today either — unchanged, logged. (3) The "one
+engine" gate is already true by accident (see evidence); the container makes it true by design.
 
 ### Phase 3 — Session controller (doc 02)
 **Exit gate:** doc 02 §5 JVM race cases 1–7 pass; device checks 02 §5.1–6 pass.

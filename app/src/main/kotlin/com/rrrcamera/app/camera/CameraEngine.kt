@@ -98,10 +98,16 @@ data class RecordingEvent(val seq: Long, val result: RecordingResult)
  *   (stop, then publish on IO), so backgrounding, a lens crossing or a
  *   disconnect saves the clip instead of losing it.
  *
- * The camera thread is never quit: the engine lives as long as its owner
- * (the Activity graph today, the AppContainer later — doc 04 §2).
+ * The camera thread is never quit: the engine lives as long as the
+ * process-wide AppContainer that owns it (doc 04 §2).
  */
 class CameraEngine(private val context: Context) {
+
+    init {
+        // One per process (AppContainer). Info level: vivo hides Log.d, and
+        // this line is how "still one engine after a recreation" is checked.
+        Log.i(TAG, "engine@${Integer.toHexString(System.identityHashCode(this))} created")
+    }
 
     private val cameraThread = HandlerThread("CameraEngine").apply { start() }
     private val cameraHandler = Handler(cameraThread.looper)
