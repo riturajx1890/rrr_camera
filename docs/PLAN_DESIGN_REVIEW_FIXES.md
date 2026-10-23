@@ -149,6 +149,24 @@ ones older than the current process.
 - **Not verified:** anything that needs the Camera2 HAL, MediaStore or a real device — that's the
   device checklist.
 
+## Side task A — preview framing (found on device, 2026-10-23)
+Not a review finding; both bugs predate Phase 1 (transform from 2026-08-25, `1c7b4da`).
+
+- [ ] **A.1 Zoomed preview in every mode.** `computePreviewTransform` used Camera2Basic's
+  landscape-only fill scale (view height ÷ buffer height); in this portrait-locked app that crops
+  every preview 1.33×. Now `previewFillScale` pairs the upright content with the view.
+  *Tests:* 6 in `PreviewTransformTest`; 4 of them fail with the old formula (checked).
+- [ ] **A.2 Video preview 16:9.** Engine picks a 16:9 preview in Video (4:3 otherwise) via
+  `choosePreviewSize`; the Video screen shows a full-width 16:9 frame below the top bar with the
+  controls over its bottom edge (`fitPreview`), like the stock camera. Tap-to-focus maps through
+  the preview's sensor crop (`previewSensorCrop`).
+  *Tests:* `PreviewGeometryTest` 8, `CameraLayoutTest` +3.
+- **Device check (gate):** our app next to the vivo camera at 1x, Photo and Video, back and front →
+  same field of view, nothing stretched; Video frame is 16:9; tap-to-focus lands where tapped near
+  the frame edges; record a clip → what was framed is what's in the clip.
+  Sign-off: ____ / ____ / ____
+- **Side task B (vivo look)** waits on the owner's choice of scope and screenshots of our app.
+
 ## Loose ends (not in this plan)
 - `decodeUprightJpeg` still decodes 16 MP for every frame (now off the camera thread); goes away with passthrough (Phase 4).
 - Flash ON/AUTO still has no precapture sequence (Phase 4.4).
@@ -163,3 +181,4 @@ ones older than the current process.
 ## Change log
 - 2026-10-15 — Plan written. Phase 0 done (doc 03 rev 2).
 - 2026-10-23 — Phase 1 steps 1.1–1.10 coded with unit tests; lint clean; device checks pending.
+- 2026-10-23 — Side task A (preview zoom + 16:9 video) coded; 130 unit tests pass, lint 0 errors; device check pending.

@@ -75,4 +75,25 @@ class CameraLayoutTest {
         val spec = computeCameraLayout(0f, 0f, 24f, 24f)
         assertEquals(0f, spec.viewfinderHeight, 0f)
     }
+
+    @Test
+    fun `video preview is full-width 16 by 9 when the screen is tall enough`() {
+        // Regression: the video preview filled the whole height instead of a 16:9 frame.
+        val (w, h) = fitPreview(containerWidth = 412f, containerHeight = 800f, heightPerWidth = VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
+        assertEquals(412f, w, 0.01f)
+        assertEquals(412f * 16f / 9f, h, 0.01f)
+    }
+
+    @Test
+    fun `video preview narrows instead of stretching on a short screen`() {
+        val (w, h) = fitPreview(containerWidth = 412f, containerHeight = 600f, heightPerWidth = VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
+        assertEquals(600f, h, 0.01f)
+        assertEquals(600f * 9f / 16f, w, 0.01f)
+        assertEquals(16f / 9f, h / w, 0.001f)
+    }
+
+    @Test
+    fun `fit preview handles an empty container`() {
+        assertEquals(0f to 0f, fitPreview(0f, 0f, VIDEO_PREVIEW_HEIGHT_PER_WIDTH))
+    }
 }

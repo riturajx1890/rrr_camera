@@ -194,18 +194,40 @@ internal fun computePreviewTransform(
     val centerX = viewRect.centerX()
     val centerY = viewRect.centerY()
 
-    if (isSidewaysSensor(rotationDegrees)) {
-        val bufferRect = RectF(0f, 0f, bufferHeight.toFloat(), bufferWidth.toFloat())
-        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val scale = maxOf(viewHeight.toFloat() / bufferHeight, viewWidth.toFloat() / bufferWidth)
-        matrix.postScale(scale, scale, centerX, centerY)
-    }
+    // Undo TextureView's stretch (rect-remap to the content's true size),
+    // then scale uniformly until the content covers the view (center-crop).
+    val sideways = isSidewaysSensor(rotationDegrees)
+    val contentWidth = if (sideways) bufferHeight else bufferWidth
+    val contentHeight = if (sideways) bufferWidth else bufferHeight
+    val bufferRect = RectF(0f, 0f, contentWidth.toFloat(), contentHeight.toFloat())
+    bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+    matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+    val scale = previewFillScale(viewWidth, viewHeight, bufferWidth, bufferHeight, sideways)
+    matrix.postScale(scale, scale, centerX, centerY)
+
     val extraRotation = extraPreviewRotation(rotationDegrees)
     if (extraRotation != 0f) matrix.postRotate(extraRotation, centerX, centerY)
 
     if (mirror) matrix.postScale(-1f, 1f, centerX, centerY)
     return matrix
+}
+
+/**
+ * Uniform scale that makes the (already un-stretched) preview content cover
+ * a [viewWidth]x[viewHeight] view, cropping whatever overflows. In this
+ * portrait-locked UI a [sideways] sensor's landscape buffer is shown turned
+ * upright, so its width pairs with the view's height.
+ *
+ * Bug this fixes: the formula was copied from Camera2Basic's LANDSCAPE
+ * branch (view height ÷ buffer height), which in portrait is off by the
+ * buffer's aspect — every preview was cropped 1.33× (a 4:3 view showed only
+ * 75% of the field of view in each direction), so all modes looked zoomed in.
+ */
+internal fun previewFillScale(viewWidth: Int, viewHeight: Int, bufferWidth: Int, bufferHeight: Int, sideways: Boolean): Float {
+    if (viewWidth <= 0 || viewHeight <= 0 || bufferWidth <= 0 || bufferHeight <= 0) return 1f
+    val contentWidth = if (sideways) bufferHeight else bufferWidth
+    val contentHeight = if (sideways) bufferWidth else bufferHeight
+    return maxOf(viewWidth.toFloat() / contentWidth, viewHeight.toFloat() / contentHeight)
 }
 
 /** 90° and 270° sensors deliver a landscape buffer into this portrait-locked view, so the rect-remap must use the buffer's swapped (height, width) shape. */

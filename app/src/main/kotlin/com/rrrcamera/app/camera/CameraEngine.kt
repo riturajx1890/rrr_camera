@@ -238,14 +238,15 @@ class CameraEngine(private val context: Context) {
 
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
-            // Preview size closest to 4:3 among device-supported SurfaceTexture
+            // Preview size closest to the mode's aspect (4:3 stills, 16:9
+            // video — what's recorded) among device-supported SurfaceTexture
             // sizes — using an actually-supported size (not a hardcoded
             // fallback) avoids Camera2 silently cropping to fit.
-            val targetRatio = 4f / 3f
-            val chosenPreview = (map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray())
-                .filter { it.width <= 1920 && it.height <= 1080 && it.width >= 640 }
-                .minByOrNull { kotlin.math.abs(it.width.toFloat() / it.height - targetRatio) }
-                ?: Size(DEFAULT_PREVIEW_WIDTH, DEFAULT_PREVIEW_HEIGHT)
+            val targetRatio = if (mode == CaptureMode.VIDEO) VIDEO_PREVIEW_RATIO else PHOTO_PREVIEW_RATIO
+            val chosenPreview = choosePreviewSize(
+                (map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()).map { PixelSize(it.width, it.height) },
+                targetRatio
+            ) ?: PixelSize(DEFAULT_PREVIEW_WIDTH, DEFAULT_PREVIEW_HEIGHT)
             chosenPreviewWidth = chosenPreview.width
             chosenPreviewHeight = chosenPreview.height
 
@@ -603,16 +604,25 @@ class CameraEngine(private val context: Context) {
         afRevertRunnable = null
     }
 
-    /** Maps a normalized (0..1) portrait-viewfinder tap to a sensor-space metering rectangle covering ~6% of the sensor's shorter side, accounting for sensor rotation. */
+    /**
+     * Maps a normalized (0..1) portrait-viewfinder tap to a sensor-space
+     * metering rectangle covering ~6% of the sensor's shorter side,
+     * accounting for sensor rotation and for the part of the sensor the
+     * preview shows (a 16:9 video preview is a crop of a 4:3 sensor, so
+     * mapping onto the full array put the focus point off what was tapped).
+     */
     private fun meteringRectFor(tapX: Float, tapY: Float): MeteringRectangle? {
         val sw = sensorArraySize.width().toFloat()
         val sh = sensorArraySize.height().toFloat()
-        val (sx, sy) = when (sensorOrientation) {
-            90 -> tapY * sw to (1f - tapX) * sh
-            270 -> (1f - tapY) * sw to tapX * sh
-            180 -> (1f - tapX) * sw to (1f - tapY) * sh
-            else -> tapX * sw to tapY * sh
+        val (nx, ny) = when (sensorOrientation) {
+            90 -> tapY to (1f - tapX)
+            270 -> (1f - tapY) to tapX
+            180 -> (1f - tapX) to (1f - tapY)
+            else -> tapX to tapY
         }
+        val crop = previewSensorCrop(sensorArraySize.width(), sensorArraySize.height(), chosenPreviewWidth, chosenPreviewHeight)
+        val sx = (crop.left + nx * crop.width) * sw
+        val sy = (crop.top + ny * crop.height) * sh
         val half = (minOf(sw, sh) * 0.06f).toInt().coerceAtLeast(100)
         val l = (sx - half).toInt().coerceIn(0, sensorArraySize.width() - 1)
         val t = (sy - half).toInt().coerceIn(0, sensorArraySize.height() - 1)

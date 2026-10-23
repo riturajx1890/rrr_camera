@@ -64,3 +64,22 @@ internal fun computeCameraLayout(
         overlayTopInset = (idealTop - viewfinderTop).coerceAtLeast(0f)
     )
 }
+
+/** Portrait 16:9 video preview: height = width × 16/9. */
+internal const val VIDEO_PREVIEW_HEIGHT_PER_WIDTH = 16f / 9f
+
+/**
+ * Size of a preview box of the given [heightPerWidth] inside a
+ * [containerWidth]x[containerHeight] area: full width when it fits (the
+ * usual case — like the stock camera's 16:9 video frame right below the top
+ * bar), otherwise full height and narrower. Never stretched.
+ */
+internal fun fitPreview(containerWidth: Float, containerHeight: Float, heightPerWidth: Float): Pair<Float, Float> {
+    if (containerWidth <= 0f || containerHeight <= 0f || heightPerWidth <= 0f) return 0f to 0f
+    val fullWidthHeight = containerWidth * heightPerWidth
+    return if (fullWidthHeight <= containerHeight) {
+        containerWidth to fullWidthHeight
+    } else {
+        containerHeight / heightPerWidth to containerHeight
+    }
+}

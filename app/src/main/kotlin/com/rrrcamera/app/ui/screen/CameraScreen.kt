@@ -223,38 +223,45 @@ fun CameraScreen(
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
             )
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                Viewfinder(
-                    cameraViewModel = cameraViewModel,
-                    modifier = Modifier.fillMaxSize(),
-                    onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
-                    onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
-                )
-                if (settings.gridEnabled) {
-                    GridOverlay(modifier = Modifier.fillMaxSize())
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                // 16:9 frame right below the top bar, like the stock camera —
+                // it used to fill the whole remaining height. The controls
+                // panel below overlays the frame's bottom edge.
+                val (previewWidth, previewHeight) = fitPreview(maxWidth.value, maxHeight.value, VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
+                val panelOverlap = (videoPanelHeight - (maxHeight - previewHeight.dp)).coerceAtLeast(0.dp)
+                Box(modifier = Modifier.align(Alignment.TopCenter).size(previewWidth.dp, previewHeight.dp)) {
+                    Viewfinder(
+                        cameraViewModel = cameraViewModel,
+                        modifier = Modifier.fillMaxSize(),
+                        onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
+                        onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
+                    )
+                    if (settings.gridEnabled) {
+                        GridOverlay(modifier = Modifier.fillMaxSize())
+                    }
+                    ViewfinderOverlayContent(
+                        config = config,
+                        isFocusLocked = isFocusLocked,
+                        isManualFocus = isManualFocus,
+                        focusDistance = focusDistance,
+                        isExposureSliderOpen = isExposureSliderOpen,
+                        isCameraReady = isCameraReady,
+                        cameraOpenFailed = cameraOpenFailed,
+                        onRetryCamera = cameraViewModel::retryCamera,
+                        errorMessage = captureError ?: recordingError,
+                        onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
+                        focusTapOffset = focusTapOffset,
+                        lockedFocusOffset = lockedFocusOffset,
+                        onFocusRingFinished = { focusTapOffset = null },
+                        onUnlockFocus = { cameraViewModel.unlockFocus(); lockedFocusOffset = null },
+                        onToggleExposureSlider = { isExposureSliderOpen = !isExposureSliderOpen },
+                        onExposureChange = cameraViewModel::setExposureCompensation,
+                        onManualFocusChange = cameraViewModel::setFocusDistance,
+                        onDisableManualFocus = cameraViewModel::disableManualFocus,
+                        showZoomBar = false,
+                        bottomInset = panelOverlap
+                    )
                 }
-                ViewfinderOverlayContent(
-                    config = config,
-                    isFocusLocked = isFocusLocked,
-                    isManualFocus = isManualFocus,
-                    focusDistance = focusDistance,
-                    isExposureSliderOpen = isExposureSliderOpen,
-                    isCameraReady = isCameraReady,
-                    cameraOpenFailed = cameraOpenFailed,
-                    onRetryCamera = cameraViewModel::retryCamera,
-                    errorMessage = captureError ?: recordingError,
-                    onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
-                    focusTapOffset = focusTapOffset,
-                    lockedFocusOffset = lockedFocusOffset,
-                    onFocusRingFinished = { focusTapOffset = null },
-                    onUnlockFocus = { cameraViewModel.unlockFocus(); lockedFocusOffset = null },
-                    onToggleExposureSlider = { isExposureSliderOpen = !isExposureSliderOpen },
-                    onExposureChange = cameraViewModel::setExposureCompensation,
-                    onManualFocusChange = cameraViewModel::setFocusDistance,
-                    onDisableManualFocus = cameraViewModel::disableManualFocus,
-                    showZoomBar = false,
-                    bottomInset = videoPanelHeight
-                )
 
                 if (isRecording) {
                     Text(
