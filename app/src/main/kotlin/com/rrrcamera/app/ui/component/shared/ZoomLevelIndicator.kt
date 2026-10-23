@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -18,10 +17,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
+import com.rrrcamera.app.ui.theme.CameraMotion
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 import kotlinx.coroutines.delay
 
 /**
@@ -47,8 +48,8 @@ fun ZoomLevelIndicator(zoomRatio: Float, modifier: Modifier = Modifier) {
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(200)),
+        enter = fadeIn(tween(CameraMotion.STANDARD_MS)),
+        exit = fadeOut(tween(CameraMotion.STANDARD_MS)),
         modifier = modifier
     ) {
         val label = if (zoomRatio == zoomRatio.toInt().toFloat()) {
@@ -59,13 +60,11 @@ fun ZoomLevelIndicator(zoomRatio: Float, modifier: Modifier = Modifier) {
         Text(
             text = label,
             color = CameraAccent,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
+            style = CameraText.display,
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.75f))
-                .border(1.5.dp, CameraAccent, RoundedCornerShape(20.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(CameraRadius.pill))
+                .background(Color.Black.copy(alpha = CameraAlpha.scrimStrong))
+                .padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm)
         )
     }
 }

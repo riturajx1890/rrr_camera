@@ -13,7 +13,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -29,11 +28,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraOnSurface
 import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraSize
 import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,16 +63,16 @@ fun GalleryThumbnail(
     }
 
     Box(
-        modifier = modifier.size(48.dp).clickable(enabled = enabled, onClick = onClick),
+        modifier = modifier.size(CameraSize.touchTarget).clickable(enabled = enabled, onClickLabel = "Open gallery", onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         val bitmap = thumbnail
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(CameraSize.thumbnail)
                 .clip(CircleShape)
                 .background(CameraSurfaceVariant)
-                .border(width = 1.5.dp, color = CameraOnSurface.copy(alpha = if (bitmap != null) 0.9f else 0.25f), shape = CircleShape),
+                .border(width = CameraSize.stroke, color = if (bitmap != null) CameraOnSurface else CameraOnSurface.copy(alpha = CameraAlpha.disabled), shape = CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -87,14 +87,14 @@ fun GalleryThumbnail(
                     imageVector = Icons.Filled.PhotoLibrary,
                     contentDescription = "Gallery",
                     tint = CameraOnSurfaceMuted,
-                    modifier = Modifier.padding(10.dp)
+                    modifier = Modifier.size(CameraSize.icon)
                 )
             }
         }
         if (isProcessing) {
             CircularProgressIndicator(
-                modifier = Modifier.size(46.dp),
-                strokeWidth = 2.dp,
+                modifier = Modifier.size(CameraSize.touchTarget),
+                strokeWidth = CameraSize.strokeBold,
                 color = CameraAccent
             )
         }

@@ -9,13 +9,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.SceneType
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraOnSurface
-import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 
 /**
  * Only LOW_LIGHT and PORTRAIT_SUBJECT render — those are the two
@@ -40,24 +42,24 @@ fun SceneSuggestionBadge(
     val suggestion = sceneToSuggestion(scene) ?: return
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(CameraSurfaceVariant.copy(alpha = 0.85f))
+            .clip(RoundedCornerShape(CameraRadius.md))
+            .background(Color.Black.copy(alpha = CameraAlpha.scrimStrong))
     ) {
         Text(
             text = suggestion.label,
             color = CameraAccent,
-            fontSize = 12.sp,
+            style = CameraText.label,
             modifier = Modifier
                 .clickable { onAcceptMode(suggestion.mode) }
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = CameraSpacing.md, vertical = CameraSpacing.sm)
         )
         Text(
             text = "×",
             color = CameraOnSurface,
-            fontSize = 14.sp,
+            style = CameraText.label,
             modifier = Modifier
                 .clickable(onClick = onDismiss)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = CameraSpacing.md, vertical = CameraSpacing.sm)
         )
     }
 }

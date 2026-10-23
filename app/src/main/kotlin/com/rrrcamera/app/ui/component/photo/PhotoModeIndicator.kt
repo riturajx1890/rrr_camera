@@ -8,10 +8,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraOnSurface
-import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 
 /**
  * Confirms which filter is active while framing the shot — the filter strip
@@ -26,10 +28,10 @@ fun PhotoModeIndicator(
     if (filterName == null || filterName == "Main") return
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(CameraSurfaceVariant.copy(alpha = 0.7f))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(CameraRadius.md))
+            .background(Color.Black.copy(alpha = CameraAlpha.scrim))
+            .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
     ) {
-        Text(text = filterName, color = CameraOnSurface, fontSize = 11.sp)
+        Text(text = filterName, color = CameraOnSurface, style = CameraText.badge)
     }
 }

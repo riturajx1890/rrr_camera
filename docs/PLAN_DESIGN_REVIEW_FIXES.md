@@ -165,7 +165,9 @@ Not a review finding; both bugs predate Phase 1 (transform from 2026-08-25, `1c7
   same field of view, nothing stretched; Video frame is 16:9; tap-to-focus lands where tapped near
   the frame edges; record a clip → what was framed is what's in the clip.
   Sign-off: ____ / ____ / ____
-- **Side task B (vivo look)** waits on the owner's choice of scope and screenshots of our app.
+- 2026-10-23: owner reports the preview fixes work; adb screenshot on the vivo V2548 shows the Video
+  frame at 16:9 (1627 × 916 px). Awaiting the sign-off line.
+- **Side task B (vivo look)** is superseded by [PLAN_UI_REDESIGN.md](PLAN_UI_REDESIGN.md).
 
 ## Loose ends (not in this plan)
 - `decodeUprightJpeg` still decodes 16 MP for every frame (now off the camera thread); goes away with passthrough (Phase 4).

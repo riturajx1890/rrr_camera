@@ -13,9 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 import kotlin.math.roundToInt
 
 /**
@@ -55,10 +56,10 @@ fun VerticalExposureSlider(
         },
         modifier = modifier,
         topLabel = {
-            Text(text = labelMax, color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
+            Text(text = labelMax, color = Color.White.copy(alpha = CameraAlpha.scrimStrong), style = CameraText.badge, modifier = Modifier.align(Alignment.TopCenter).padding(top = CameraSpacing.sm))
         },
         bottomLabel = {
-            Text(text = labelMin, color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+            Text(text = labelMin, color = Color.White.copy(alpha = CameraAlpha.scrimStrong), style = CameraText.badge, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = CameraSpacing.sm))
         }
     )
 }

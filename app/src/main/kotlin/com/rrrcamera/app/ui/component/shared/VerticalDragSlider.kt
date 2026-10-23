@@ -17,11 +17,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
+import com.rrrcamera.app.ui.theme.CameraAlpha
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
 
-private val SLIDER_HEIGHT = 250.dp
-private val SLIDER_WIDTH = 30.dp
-private val TRACK_MARGIN = 28.dp
+private val SLIDER_HEIGHT = CameraSize.sliderLength
+private val SLIDER_WIDTH = CameraSize.sliderThickness
+private val TRACK_MARGIN = CameraSpacing.xl + CameraSpacing.xs
 private val TRACK_LENGTH = SLIDER_HEIGHT - TRACK_MARGIN * 2
 
 /**
@@ -50,8 +53,8 @@ fun VerticalDragSlider(
         modifier = modifier
             .height(SLIDER_HEIGHT)
             .width(SLIDER_WIDTH)
-            .clip(RoundedCornerShape(15.dp))
-            .background(Color.Black.copy(alpha = 0.5f))
+            .clip(RoundedCornerShape(CameraRadius.pill))
+            .background(Color.Black.copy(alpha = CameraAlpha.scrim))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { latestOnDragStart() },
@@ -65,15 +68,15 @@ fun VerticalDragSlider(
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .width(2.dp)
+                .width(CameraSize.strokeBold)
                 .height(TRACK_LENGTH)
-                .background(Color.White.copy(alpha = 0.3f))
+                .background(Color.White.copy(alpha = CameraAlpha.disabled))
         )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = TRACK_MARGIN)
-                .width(2.dp)
+                .width(CameraSize.strokeBold)
                 .height(TRACK_LENGTH * progress.coerceIn(0f, 1f))
                 .background(accentColor)
         )

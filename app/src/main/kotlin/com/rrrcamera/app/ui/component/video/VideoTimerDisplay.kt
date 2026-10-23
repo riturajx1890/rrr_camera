@@ -16,9 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.theme.CameraRadius
 import com.rrrcamera.app.ui.theme.CameraRecordRed
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
 
 @Composable
 fun VideoTimerDisplay(
@@ -32,16 +35,16 @@ fun VideoTimerDisplay(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.Black.copy(alpha = 0.7f))
-            .border(width = 1.dp, color = Color.White.copy(alpha = 0.12f), shape = RoundedCornerShape(20.dp))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(CameraRadius.pill))
+            .background(Color.Black.copy(alpha = CameraAlpha.scrimStrong))
+            .border(width = CameraSize.hairline, color = Color.White.copy(alpha = CameraAlpha.outline), shape = RoundedCornerShape(CameraRadius.pill))
+            .padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(CameraSpacing.sm)
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(CameraSpacing.sm)
                 .clip(CircleShape)
                 .background(CameraRecordRed)
         )

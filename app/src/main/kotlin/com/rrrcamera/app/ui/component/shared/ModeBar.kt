@@ -22,11 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.core.constants.AppStrings
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
+import com.rrrcamera.app.ui.theme.CameraMotion
 import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraText
 
 // Portrait · Night · Photo · Video, centered on Photo — matches the reference
 // app's mode bar. Pro isn't shown here (it has no dedicated UI yet); the
@@ -37,7 +40,7 @@ private val MODES = listOf(
     CaptureMode.PHOTO to AppStrings.MODE_PHOTO,
     CaptureMode.VIDEO to AppStrings.MODE_VIDEO
 )
-private val ITEM_WIDTH = 100.dp
+private val ITEM_WIDTH = CameraSize.modeItemWidth
 
 /** Photo, Video, Portrait, and Night are all wired to real capture pipelines now — Pro is still an inert label. */
 @Composable
@@ -52,7 +55,7 @@ fun ModeBar(
     val selectedIndex = MODES.indexOfFirst { it.first == selectedMode }.coerceAtLeast(0)
     var isFirst by remember { mutableStateOf(true) }
 
-    BoxWithConstraints(modifier = modifier.height(40.dp)) {
+    BoxWithConstraints(modifier = modifier.height(CameraSize.modeBarHeight)) {
         val sidePadding = (maxWidth / 2 - ITEM_WIDTH / 2).coerceAtLeast(0.dp)
 
         LaunchedEffect(selectedIndex) {
@@ -74,11 +77,11 @@ fun ModeBar(
                 val isSelected = mode == selectedMode
                 val textColor by animateColorAsState(
                     targetValue = when {
-                        !isEnabled -> CameraOnSurface.copy(alpha = 0.3f)
+                        !isEnabled -> CameraOnSurface.copy(alpha = CameraAlpha.disabled)
                         isSelected -> CameraAccent
-                        else -> CameraOnSurface.copy(alpha = 0.6f)
+                        else -> CameraOnSurface.copy(alpha = CameraAlpha.muted)
                     },
-                    animationSpec = tween(200),
+                    animationSpec = tween(CameraMotion.STANDARD_MS),
                     label = "modeColor"
                 )
 
@@ -91,9 +94,7 @@ fun ModeBar(
                     Text(
                         text = label,
                         color = textColor,
-                        fontSize = if (isSelected) 13.5.sp else 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        letterSpacing = 0.8.sp
+                        style = if (isSelected) CameraText.mode.copy(fontWeight = FontWeight.SemiBold) else CameraText.mode
                     )
                 }
             }

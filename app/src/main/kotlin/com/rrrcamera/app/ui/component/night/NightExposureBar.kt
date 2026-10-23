@@ -7,10 +7,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 
 // Burst-length options, not a literal shutter speed — what CaptureNightUseCase
 // actually controls is how many frames get merged (see NightMerge). Each
@@ -26,13 +27,13 @@ fun NightExposureBar(
     onFrameCountSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(CameraSpacing.xl)) {
         for (count in FRAME_COUNTS) {
             val isSelected = count == selectedFrameCount
             Text(
                 text = "${count}f",
-                color = if (isSelected) CameraAccent else CameraOnSurface.copy(alpha = 0.6f),
-                fontSize = 13.sp,
+                color = if (isSelected) CameraAccent else CameraOnSurface.copy(alpha = CameraAlpha.muted),
+                style = CameraText.label,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.clickable { onFrameCountSelected(count) }
             )

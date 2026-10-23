@@ -18,14 +18,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import com.rrrcamera.app.data.model.VideoQuality
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraBackground
 import com.rrrcamera.app.ui.theme.CameraOnSurface
 import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSpacing
 import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
 
 private val QUALITIES = listOf(
@@ -52,16 +54,16 @@ fun VideoResolutionPicker(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.72f))
-            .padding(16.dp)
+            .background(Color.Black.copy(alpha = CameraAlpha.scrimStrong))
+            .padding(CameraSpacing.lg)
     ) {
         Text(
             text = "Current resolution and frame rate",
             color = CameraOnSurface,
-            modifier = Modifier.padding(bottom = 12.dp)
+            modifier = Modifier.padding(bottom = CameraSpacing.md)
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(CameraSpacing.sm), modifier = Modifier.fillMaxWidth()) {
             QUALITIES.forEach { (quality, label) ->
                 OptionPill(
                     text = label,
@@ -72,10 +74,10 @@ fun VideoResolutionPicker(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(CameraSpacing.sm),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
+                .padding(top = CameraSpacing.sm)
         ) {
             FPS_OPTIONS.forEach { fps ->
                 OptionPill(
@@ -86,7 +88,7 @@ fun VideoResolutionPicker(
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = CameraSurfaceVariant)
+        HorizontalDivider(modifier = Modifier.padding(vertical = CameraSpacing.lg), color = CameraSurfaceVariant)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -107,10 +109,10 @@ fun VideoResolutionPicker(
 private fun OptionPill(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(CameraRadius.md))
             .background(if (selected) CameraAccent else CameraSurfaceVariant)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = CameraSpacing.md),
         contentAlignment = Alignment.Center
     ) {
         Text(

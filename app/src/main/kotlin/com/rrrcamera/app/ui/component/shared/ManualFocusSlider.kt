@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.dp
+import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
+import com.rrrcamera.app.ui.theme.CameraSpacing
 
 // Real hardware LENS_FOCUS_DISTANCE range is device-specific (diopters, 0 =
 // infinity up to a device-reported hyperfocal max) — CameraEngine doesn't
@@ -35,7 +37,7 @@ fun ManualFocusSlider(
 
     VerticalDragSlider(
         progress = distance / MAX_FOCUS_DISTANCE,
-        accentColor = Color(0xFFFFC107),
+        accentColor = CameraAccent,
         onDrag = { fraction ->
             val newDistance = (latestDistance + fraction * MAX_FOCUS_DISTANCE).coerceIn(0f, MAX_FOCUS_DISTANCE)
             if (newDistance.toInt() != latestDistance.toInt()) {
@@ -48,16 +50,16 @@ fun ManualFocusSlider(
             Icon(
                 imageVector = Icons.Filled.FilterVintage,
                 contentDescription = "Macro",
-                tint = Color.White.copy(alpha = 0.7f),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).height(12.dp)
+                tint = Color.White.copy(alpha = CameraAlpha.scrimStrong),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = CameraSpacing.sm).height(CameraSpacing.md)
             )
         },
         bottomLabel = {
             Icon(
                 imageVector = Icons.Filled.Landscape,
                 contentDescription = "Infinity",
-                tint = Color.White.copy(alpha = 0.7f),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).height(12.dp)
+                tint = Color.White.copy(alpha = CameraAlpha.scrimStrong),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = CameraSpacing.sm).height(CameraSpacing.md)
             )
         }
     )

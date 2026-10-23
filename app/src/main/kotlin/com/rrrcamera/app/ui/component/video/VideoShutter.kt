@@ -11,14 +11,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
+import com.rrrcamera.app.ui.theme.CameraRadius
 import com.rrrcamera.app.ui.theme.CameraRecordRed
 import com.rrrcamera.app.ui.theme.CameraShutterWhite
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
 
-private val OUTER_DIAMETER = 76.dp
-private val CIRCLE_INSET = 12.dp
-private val SQUARE_INSET = 24.dp
-private val SQUARE_CORNER = 10.dp
+private val OUTER_DIAMETER = CameraSize.shutter
+private val CIRCLE_INSET = CameraSize.shutterInset
+private val SQUARE_INSET = CameraSpacing.xl
+private val SQUARE_CORNER = CameraRadius.md
 
 @Composable
 fun VideoShutter(
@@ -31,7 +33,7 @@ fun VideoShutter(
         modifier = modifier
             .size(OUTER_DIAMETER)
             .clip(CircleShape)
-            .border(width = 4.dp, color = CameraShutterWhite, shape = CircleShape)
+            .border(width = CameraSpacing.xs, color = CameraShutterWhite, shape = CircleShape)
             .clickable { if (isRecording) onStopRecording() else onStartRecording() },
         contentAlignment = Alignment.Center
     ) {

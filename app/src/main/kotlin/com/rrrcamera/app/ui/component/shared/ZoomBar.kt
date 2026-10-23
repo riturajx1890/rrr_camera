@@ -4,9 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -16,19 +13,18 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraBackground
 import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 import kotlin.math.abs
 
 private const val PIXELS_PER_STEP = 20f
@@ -59,11 +55,8 @@ fun ZoomBar(
     val buttonZooms = remember(ticks, minZoom, maxZoom) { buildButtonZooms(ticks, minZoom, maxZoom) }
     val activeBase = buttonZooms.lastOrNull { currentRatio >= it - 0.01f } ?: buttonZooms.first()
 
-    Row(
+    CameraPill(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.Black.copy(alpha = 0.5f))
-            .padding(horizontal = 16.dp, vertical = 6.dp)
             .pointerInput(minZoom, maxZoom, buttonZooms) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragZoom = latestRatio },
@@ -87,8 +80,7 @@ fun ZoomBar(
                         }
                     }
                 )
-            },
-        verticalAlignment = Alignment.CenterVertically
+            }
     ) {
         buttonZooms.forEachIndexed { index, z ->
             val isBase = z == activeBase
@@ -98,26 +90,25 @@ fun ZoomBar(
             if (isBase && !isExact) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(CameraRadius.md))
                         .background(CameraAccent)
                         .clickable { onZoomChanged(z) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
                 ) {
-                    Text(text = formatZoom(displayValue), color = CameraBackground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(text = formatZoom(displayValue), color = CameraBackground, style = CameraText.label)
                 }
             } else {
                 Text(
                     text = formatZoom(displayValue),
                     color = if (isExact) CameraAccent else CameraOnSurface,
-                    fontWeight = if (isExact) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    style = CameraText.label,
                     modifier = Modifier
                         .clickable { onZoomChanged(z) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
                 )
             }
             if (index < buttonZooms.lastIndex) {
-                Text(text = " · · · ", color = CameraOnSurface.copy(alpha = 0.4f), fontSize = 10.sp)
+                Text(text = " · · · ", color = CameraOnSurface.copy(alpha = CameraAlpha.faint), style = CameraText.badge)
             }
         }
     }

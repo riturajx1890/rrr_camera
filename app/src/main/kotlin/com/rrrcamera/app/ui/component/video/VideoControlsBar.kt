@@ -16,11 +16,15 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.data.model.VideoQuality
+import com.rrrcamera.app.ui.component.shared.cameraControlTint
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraBackground
-import com.rrrcamera.app.ui.theme.CameraOnSurface
 import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 
 private const val TAG = "VideoControlsBar"
 
@@ -55,8 +59,8 @@ fun VideoControlsBar(
         modifier = modifier
             .background(CameraBackground)
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .heightIn(min = CameraSize.topBarMinHeight)
+            .padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         StabilizationButton(
@@ -76,17 +80,18 @@ fun VideoControlsBar(
             VideoQuality.FHD -> "1080P"
             VideoQuality.UHD -> "4K"
         }
-        val chipColor = if (isRecording) CameraOnSurfaceMuted.copy(alpha = 0.4f) else CameraOnSurfaceMuted
+        val chipColor = if (isRecording) CameraOnSurfaceMuted.copy(alpha = CameraAlpha.faint) else CameraOnSurfaceMuted
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .border(width = 1.dp, color = chipColor, shape = RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(CameraRadius.sm))
+                .border(width = CameraSize.hairline, color = chipColor, shape = RoundedCornerShape(CameraRadius.sm))
                 .clickable(enabled = !isRecording) { onTogglePicker() }
-                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
         ) {
             Text(
                 text = "$qualityLabel  $selectedFps",
-                color = if (isRecording) CameraOnSurface.copy(alpha = 0.4f) else CameraOnSurface
+                style = CameraText.label,
+                color = cameraControlTint(enabled = !isRecording)
             )
         }
     }

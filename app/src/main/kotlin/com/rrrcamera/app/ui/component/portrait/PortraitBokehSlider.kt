@@ -8,9 +8,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraSpacing
 import kotlin.math.roundToInt
 
 // Standard photographic full-stop aperture sequence — real values, not
@@ -33,7 +33,7 @@ fun PortraitBokehSlider(
     val position = ((1f - intensity) * LAST_INDEX).roundToInt().coerceIn(0, LAST_INDEX)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(CameraSpacing.sm)) {
             Text(text = "Bokeh", color = CameraOnSurfaceMuted)
             Text(text = "f/${formatFStop(F_STOPS[position])}", color = CameraAccent)
         }

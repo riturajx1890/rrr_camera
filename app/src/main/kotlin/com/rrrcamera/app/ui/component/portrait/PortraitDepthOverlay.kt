@@ -13,10 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rrrcamera.app.ui.theme.CameraOnSurfaceMuted
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSize
 import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
+import com.rrrcamera.app.ui.theme.CameraText
 
 /**
  * Debug-only depth-map preview of the last captured portrait. Not a live
@@ -35,16 +36,16 @@ fun PortraitDepthOverlay(
 ) {
     if (depthPreview == null) return
     Column(modifier = modifier) {
-        Text(text = "Depth (last capture)", color = CameraOnSurfaceMuted, fontSize = 10.sp)
+        Text(text = "Depth (last capture)", color = CameraOnSurfaceMuted, style = CameraText.badge)
         Image(
             bitmap = depthPreview.asImageBitmap(),
             contentDescription = "Depth map of the last portrait capture",
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .size(CameraSize.focusRing)
+                .clip(RoundedCornerShape(CameraRadius.md))
                 .background(CameraSurfaceVariant)
-                .border(1.dp, CameraSurfaceVariant, RoundedCornerShape(8.dp))
+                .border(CameraSize.hairline, CameraSurfaceVariant, RoundedCornerShape(CameraRadius.md))
         )
     }
 }

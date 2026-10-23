@@ -14,15 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val RING_SIZE = 72.dp
-private val CORNER_LENGTH = 16.dp
+private val RING_SIZE = CameraSize.focusRing
+private val CORNER_LENGTH = CameraSpacing.lg
 private const val ANIMATION_MS = 500
 
 /**
@@ -61,17 +63,22 @@ fun FocusRing(
             .scale(scale.value)
             .alpha(alpha.value)
     ) {
-        val corner = CORNER_LENGTH.toPx()
-        val strokeWidth = 2.dp.toPx()
-        val w = size.width
-        val h = size.height
-        drawLine(CameraAccent, Offset(0f, corner), Offset(0f, 0f), strokeWidth)
-        drawLine(CameraAccent, Offset(0f, 0f), Offset(corner, 0f), strokeWidth)
-        drawLine(CameraAccent, Offset(w - corner, 0f), Offset(w, 0f), strokeWidth)
-        drawLine(CameraAccent, Offset(w, 0f), Offset(w, corner), strokeWidth)
-        drawLine(CameraAccent, Offset(0f, h - corner), Offset(0f, h), strokeWidth)
-        drawLine(CameraAccent, Offset(0f, h), Offset(corner, h), strokeWidth)
-        drawLine(CameraAccent, Offset(w - corner, h), Offset(w, h), strokeWidth)
-        drawLine(CameraAccent, Offset(w, h), Offset(w, h - corner), strokeWidth)
+        drawFocusBrackets()
     }
+}
+
+/** The four accent corner brackets shared by the tap and locked focus rings. */
+internal fun DrawScope.drawFocusBrackets() {
+    val corner = CORNER_LENGTH.toPx()
+    val strokeWidth = CameraSize.strokeBold.toPx()
+    val w = size.width
+    val h = size.height
+    drawLine(CameraAccent, Offset(0f, corner), Offset(0f, 0f), strokeWidth)
+    drawLine(CameraAccent, Offset(0f, 0f), Offset(corner, 0f), strokeWidth)
+    drawLine(CameraAccent, Offset(w - corner, 0f), Offset(w, 0f), strokeWidth)
+    drawLine(CameraAccent, Offset(w, 0f), Offset(w, corner), strokeWidth)
+    drawLine(CameraAccent, Offset(0f, h - corner), Offset(0f, h), strokeWidth)
+    drawLine(CameraAccent, Offset(0f, h), Offset(corner, h), strokeWidth)
+    drawLine(CameraAccent, Offset(w - corner, h), Offset(w, h), strokeWidth)
+    drawLine(CameraAccent, Offset(w, h), Offset(w, h - corner), strokeWidth)
 }

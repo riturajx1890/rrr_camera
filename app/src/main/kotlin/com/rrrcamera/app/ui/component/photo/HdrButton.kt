@@ -1,25 +1,21 @@
 package com.rrrcamera.app.ui.component.photo
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.rrrcamera.app.data.model.HdrMode
-import com.rrrcamera.app.ui.theme.CameraAccent
-import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.component.shared.CameraControlBox
+import com.rrrcamera.app.ui.component.shared.cameraControlTint
+import com.rrrcamera.app.ui.theme.CameraText
 
 /**
  * Plain text toggle rather than a Material icon — an hdr_on/hdr_off icon
  * name can't be confidently verified to exist in this project's icon set
  * without a real build, and this project has been burned by that guess
  * before (see FlashButton/PhotoTimer's own comments on similar calls).
- * Taps cycle OFF -> ON -> AUTO -> OFF (see CameraViewModel.cycleHdrMode) —
- * same underlying persisted HdrMode Step 37's HdrSetting in the Settings
- * screen edits, this is just the quick in-camera way to change it.
+ * Taps cycle OFF -> ON -> AUTO -> OFF (see CameraViewModel.cycleHdrMode).
  */
 @Composable
 fun HdrButton(
@@ -32,13 +28,12 @@ fun HdrButton(
         HdrMode.ON -> "HDR·ON"
         HdrMode.AUTO -> "HDR·A"
     }
-    Text(
-        text = label,
-        color = if (mode == HdrMode.OFF) CameraOnSurface else CameraAccent,
-        fontWeight = if (mode == HdrMode.OFF) FontWeight.Normal else FontWeight.Bold,
-        fontSize = 12.sp,
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(8.dp)
-    )
+    val description = when (mode) {
+        HdrMode.OFF -> "HDR off"
+        HdrMode.ON -> "HDR on"
+        HdrMode.AUTO -> "HDR auto"
+    }
+    CameraControlBox(onClick = onClick, modifier = modifier.semantics { contentDescription = description }) {
+        Text(text = label, style = CameraText.label, color = cameraControlTint(active = mode != HdrMode.OFF))
+    }
 }

@@ -4,15 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,17 +49,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.ui.component.night.NightExposureBar
-import com.rrrcamera.app.ui.component.night.NightShutter
 import com.rrrcamera.app.ui.component.photo.PhotoControlsBar
 import com.rrrcamera.app.ui.component.photo.PhotoModeIndicator
-import com.rrrcamera.app.ui.component.photo.PhotoShutter
 import com.rrrcamera.app.ui.component.portrait.PortraitBokehSlider
 import com.rrrcamera.app.ui.component.portrait.PortraitDepthOverlay
-import com.rrrcamera.app.ui.component.portrait.PortraitShutter
 import com.rrrcamera.app.ui.component.shared.AeAfLockBadge
 import com.rrrcamera.app.ui.component.shared.FilterSelectorSheet
 import com.rrrcamera.app.ui.component.shared.FlipCameraButton
@@ -70,6 +67,7 @@ import com.rrrcamera.app.ui.component.shared.ManualFocusSlider
 import com.rrrcamera.app.ui.component.shared.ModeBar
 import com.rrrcamera.app.ui.component.shared.SceneSuggestionBadge
 import com.rrrcamera.app.ui.component.shared.SettingsBottomSheet
+import com.rrrcamera.app.ui.component.shared.StillShutter
 import com.rrrcamera.app.ui.component.shared.VerticalExposureSlider
 import com.rrrcamera.app.ui.component.shared.Viewfinder
 import com.rrrcamera.app.ui.component.shared.ZoomBar
@@ -77,8 +75,13 @@ import com.rrrcamera.app.ui.component.shared.ZoomLevelIndicator
 import com.rrrcamera.app.ui.component.video.VideoControlsBar
 import com.rrrcamera.app.ui.component.video.VideoResolutionPicker
 import com.rrrcamera.app.ui.component.video.VideoShutter
+import com.rrrcamera.app.ui.theme.CameraAccent
+import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraBackground
-import com.rrrcamera.app.ui.theme.CameraOnSurface
+import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSize
+import com.rrrcamera.app.ui.theme.CameraSpacing
+import com.rrrcamera.app.ui.theme.CameraText
 import com.rrrcamera.app.viewmodel.CameraViewModel
 import com.rrrcamera.app.viewmodel.FilterViewModel
 import com.rrrcamera.app.viewmodel.SettingsViewModel
@@ -181,13 +184,13 @@ fun CameraScreen(
                 onStabilizationClick = cameraViewModel::toggleStabilization,
                 modifier = barModifier
             )
-            CaptureMode.PORTRAIT -> Column(modifier = barModifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            CaptureMode.PORTRAIT -> Column(modifier = barModifier.padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm)) {
                 PortraitBokehSlider(
                     intensity = bokehIntensity,
                     onIntensityChange = cameraViewModel::setBokehIntensity
                 )
             }
-            CaptureMode.NIGHT -> Column(modifier = barModifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            CaptureMode.NIGHT -> Column(modifier = barModifier.padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm)) {
                 NightExposureBar(
                     selectedFrameCount = nightFrameCount,
                     onFrameCountSelected = cameraViewModel::setNightFrameCount
@@ -268,14 +271,13 @@ fun CameraScreen(
                         text = formatDuration(recordingDurationMillis),
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        style = CameraText.body,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 56.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(top = CameraSpacing.lg)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(CameraRadius.sm))
+                            .background(Color.Black.copy(alpha = CameraAlpha.scrim))
+                            .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
                     )
                 }
 
@@ -296,11 +298,11 @@ fun CameraScreen(
                         .onSizeChanged { videoPanelHeight = with(videoDensity) { it.height.toDp() } }
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = CameraAlpha.busy))
                             )
                         )
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(bottom = 48.dp, top = 32.dp),
+                        .padding(bottom = CameraSpacing.xxxl, top = CameraSpacing.xxl),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     ZoomBar(
@@ -309,18 +311,18 @@ fun CameraScreen(
                         minZoom = config.zoomMinRatio,
                         maxZoom = config.zoomMaxRatio,
                         onZoomChanged = cameraViewModel::setZoomRatio,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(bottom = CameraSpacing.md)
                     )
                     ModeBar(
                         selectedMode = config.mode,
                         onModeSelected = cameraViewModel::selectMode,
                         isLocked = isBusy,
-                        modifier = Modifier.padding(bottom = 16.dp)
+                        modifier = Modifier.padding(bottom = CameraSpacing.lg)
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 32.dp),
+                            .padding(horizontal = CameraSpacing.xxl),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -357,7 +359,7 @@ fun CameraScreen(
             navBarHeight = navBarHeight.value,
             topBarHeight = topBarHeightDp
         )
-        val overlayTopPadding = spec.overlayTopInset.dp + 8.dp
+        val overlayTopPadding = spec.overlayTopInset.dp + CameraSpacing.sm
 
         Box(
             modifier = Modifier
@@ -387,12 +389,12 @@ fun CameraScreen(
             if (config.mode == CaptureMode.PORTRAIT) {
                 PortraitDepthOverlay(
                     depthPreview = portraitDepthPreview,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = overlayTopPadding)
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = CameraSpacing.sm, top = overlayTopPadding)
                 )
             } else if (config.mode == CaptureMode.PHOTO) {
                 PhotoModeIndicator(
                     filterName = selectedFilter?.name,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = overlayTopPadding)
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = CameraSpacing.sm, top = overlayTopPadding)
                 )
             }
 
@@ -425,7 +427,7 @@ fun CameraScreen(
                 scene = detectedScene,
                 onAcceptMode = cameraViewModel::acceptSceneSuggestion,
                 onDismiss = cameraViewModel::dismissSceneSuggestion,
-                modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = overlayTopPadding)
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = CameraSpacing.sm, top = overlayTopPadding)
             )
         }
 
@@ -436,7 +438,7 @@ fun CameraScreen(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)
+                        listOf(Color.Black.copy(alpha = CameraAlpha.muted), Color.Transparent)
                     )
                 )
                 .pointerInput(Unit) {}
@@ -456,11 +458,11 @@ fun CameraScreen(
                 .fillMaxWidth()
                 .height(maxHeight - spec.controlsTop.dp)
                 .background(
-                    if (spec.controlsTop < spec.viewfinderBottom) Color.Black.copy(alpha = 0.6f) else CameraBackground
+                    if (spec.controlsTop < spec.viewfinderBottom) Color.Black.copy(alpha = CameraAlpha.muted) else CameraBackground
                 )
                 .pointerInput(Unit) {}
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(top = 12.dp, bottom = 16.dp),
+                .padding(top = CameraSpacing.md, bottom = CameraSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -472,25 +474,19 @@ fun CameraScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 32.dp),
+                    .padding(horizontal = CameraSpacing.xxl),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery, enabled = !isBusy)
-                when (config.mode) {
-                    CaptureMode.PORTRAIT -> PortraitShutter(
-                        onCapture = cameraViewModel::capturePortraitPhoto,
-                        isCapturing = isCapturing
-                    )
-                    CaptureMode.NIGHT -> NightShutter(
-                        onCapture = cameraViewModel::captureNightPhoto,
-                        isCapturing = isCapturing
-                    )
-                    else -> PhotoShutter(
-                        onCapture = { cameraViewModel.capturePhoto(selectedFilter) },
-                        isCapturing = isCapturing
-                    )
-                }
+                StillShutter(
+                    onCapture = when (config.mode) {
+                        CaptureMode.PORTRAIT -> cameraViewModel::capturePortraitPhoto
+                        CaptureMode.NIGHT -> cameraViewModel::captureNightPhoto
+                        else -> { { cameraViewModel.capturePhoto(selectedFilter) } }
+                    },
+                    isCapturing = isCapturing
+                )
                 FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
             }
         }
@@ -522,7 +518,7 @@ private fun BoxScope.ViewfinderOverlayContent(
     showZoomBar: Boolean,
     zoomTicks: List<Float> = emptyList(),
     onZoomChanged: (Float) -> Unit = {},
-    topInset: Dp = 16.dp,
+    topInset: Dp = CameraSpacing.lg,
     /** Height of whatever panel covers the bottom of this overlay (Video mode's controls) — the toggles are placed above it. */
     bottomInset: Dp = 0.dp
 ) {
@@ -542,13 +538,13 @@ private fun BoxScope.ViewfinderOverlayContent(
         Text(
             text = errorMessage,
             color = Color.White,
-            fontSize = 14.sp,
+            style = CameraText.body,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = topInset + 36.dp, start = 16.dp, end = 16.dp)
-                .background(Color.Black.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .padding(top = topInset + CameraSpacing.xxl, start = CameraSpacing.lg, end = CameraSpacing.lg)
+                .background(Color.Black.copy(alpha = CameraAlpha.scrimStrong), androidx.compose.foundation.shape.RoundedCornerShape(CameraRadius.pill))
                 .clickable(onClick = onDismissError)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm)
         )
     }
 
@@ -558,8 +554,8 @@ private fun BoxScope.ViewfinderOverlayContent(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = CameraSpacing.lg)
+                .padding(bottom = CameraSpacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom
         ) {
@@ -595,14 +591,14 @@ private fun BoxScope.ViewfinderOverlayContent(
             isOpen = isExposureSliderOpen,
             onToggle = onToggleExposureSlider,
             onExposureChange = onExposureChange,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = bottomInset + 12.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
         )
         FocusControl(
             isManualFocus = isManualFocus,
             focusDistance = focusDistance,
             onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
             onManualFocusChange = onManualFocusChange,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottomInset + 12.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
         )
     }
 
@@ -618,7 +614,7 @@ private fun BoxScope.ViewfinderOverlayContent(
                 Text(
                     text = "Camera unavailable — tap to retry",
                     color = Color.White,
-                    fontSize = 15.sp
+                    style = CameraText.body
                 )
             }
         }
@@ -674,7 +670,7 @@ private fun ExposureControl(
     )
 }
 
-/** "f" toggle + collapsible vertical manual-focus slider — reset sits just above the slider, only while it's open and off-default. */
+/** Focus-icon toggle + collapsible vertical manual-focus slider — reset sits just above the slider, only while it's open and off-default. */
 @Composable
 private fun FocusControl(
     isManualFocus: Boolean,
@@ -698,11 +694,10 @@ private fun FocusControl(
             )
         },
         toggleContent = {
-            Text(
-                text = "f",
-                color = if (isManualFocus) Color.Black else Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
+            Icon(
+                imageVector = Icons.Filled.CenterFocusStrong,
+                contentDescription = "Manual focus",
+                tint = if (isManualFocus) Color.Black else Color.White
             )
         }
     )
@@ -726,27 +721,27 @@ private fun ToggleWithSlider(
                 IconButton(
                     onClick = onReset,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(CameraSize.iconLarge)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
+                        .background(Color.Black.copy(alpha = CameraAlpha.scrim))
                 ) {
                     Icon(
                         imageVector = Icons.Filled.RestartAlt,
                         contentDescription = resetDescription,
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(CameraSpacing.lg)
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(CameraSpacing.xs))
             }
-            slider(Modifier.padding(bottom = 16.dp))
+            slider(Modifier.padding(bottom = CameraSpacing.lg))
         }
         IconButton(
             onClick = onToggle,
             modifier = Modifier
-                .size(40.dp)
+                .size(CameraSize.roundControl)
                 .clip(CircleShape)
-                .background(if (isOpen) com.rrrcamera.app.ui.theme.CameraAccent else Color.Black.copy(alpha = 0.5f))
+                .background(if (isOpen) CameraAccent else Color.Black.copy(alpha = CameraAlpha.scrim))
         ) {
             toggleContent()
         }
