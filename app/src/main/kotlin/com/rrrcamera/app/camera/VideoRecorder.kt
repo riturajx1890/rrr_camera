@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -55,6 +57,12 @@ class VideoRecorder(private val context: Context) {
             Log.w(TAG, "RECORD_AUDIO permission not granted — recording without audio")
         }
 
+        // H.265 only where the device can encode it at this size and rate:
+        // the API 28 emulator (and many older phones) has no HEVC encoder,
+        // and asking for one failed every recording in prepare().
+        val hevc = useH265 && hevcEncoderSupports(width, height, fps)
+        if (useH265 && !hevc) Log.w(TAG, "no HEVC encoder for ${width}x${height}@$fps — recording H.264")
+
         val videoDir = MediaPublisher.pendingDir(context, MediaPublisher.PENDING_VIDEOS)
         val file = File(videoDir, "RRR_${System.currentTimeMillis()}.mp4")
         outputFile = file
@@ -64,7 +72,7 @@ class VideoRecorder(private val context: Context) {
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setOutputFile(file.absolutePath)
-            setVideoEncoder(if (useH265) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
+            setVideoEncoder(if (hevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
             if (effectiveAudio) setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             setVideoSize(width, height)
             setVideoFrameRate(fps)
@@ -77,9 +85,17 @@ class VideoRecorder(private val context: Context) {
         }
 
         mediaRecorder = recorder
-        Log.d(TAG, "prepared H265=$useH265 audio=$effectiveAudio ${width}x${height}@${fps}fps -> ${file.name}")
+        Log.d(TAG, "prepared H265=$hevc audio=$effectiveAudio ${width}x${height}@${fps}fps -> ${file.name}")
         return recorder.surface
     }
+
+    private fun hevcEncoderSupports(width: Int, height: Int, fps: Int): Boolean = runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) } &&
+                info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC).videoCapabilities
+                    ?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
+        }
+    }.getOrDefault(false)
 
     fun start() {
         check(!isRecording) { "Already recording" }

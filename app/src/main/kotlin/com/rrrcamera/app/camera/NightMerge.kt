@@ -33,13 +33,14 @@ private const val ALIGN_DOWNSAMPLE = 8
  * (ORB/RANSAC-style) alignment would handle more motion but is
  * substantially more complex to get right without on-device iteration.
  *
- * Note on memory: alignFrames still holds each frame's raw pixel array
- * alongside its shifted/aligned copy simultaneously (shiftPixels reads the
- * original to produce a new array, it isn't in-place) — for a large burst
- * (12 frames) that's a real remaining peak-memory cost this doesn't
- * eliminate, only [merge]'s bitmap recycling below does. A fully streaming,
- * one-frame-at-a-time rewrite would remove it but is a substantially bigger
- * change; not done here.
+ * Note on memory: one 12 MP frame is a 50 MB pixel array, so the merge holds
+ * exactly one array per frame and nothing more — alignment shifts each frame
+ * in place, the median is written into the first frame's array, and [merge]
+ * drops the other frames before allocating the output bitmap. A 6-frame
+ * burst that also copied every shifted frame ran out of a 512 MB heap on the
+ * vivo test phone. The tiled merge that removes the per-frame arrays is
+ * design-review plan Phase 5.2; until then the caller caps the frame count
+ * to what fits (see nightFramesThatFit).
  */
 object NightMerge {
 
@@ -49,12 +50,17 @@ object NightMerge {
      * are never alive at once — decoding the whole burst first was a real
      * OutOfMemoryError source on-device. Runs on Default: a 16 MP merge is
      * seconds of CPU and used to run on Main (design doc 03 P1).
+     *
+     * Consumes [framePixels]: the arrays are overwritten and the list is
+     * cleared, so the frames can be collected before the output bitmap is
+     * allocated.
      */
-    suspend fun merge(framePixels: List<IntArray>, width: Int, height: Int): Bitmap = withContext(Dispatchers.Default) {
+    suspend fun merge(framePixels: MutableList<IntArray>, width: Int, height: Int): Bitmap = withContext(Dispatchers.Default) {
         require(framePixels.size >= 2) { "Night merge needs at least 2 frames, got ${framePixels.size}" }
         require(framePixels.all { it.size == width * height }) { "All night-merge frames must share the same dimensions" }
 
         val merged = mergePixels(framePixels, width, height)
+        framePixels.clear()
 
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         output.setPixels(merged, 0, width, 0, 0, width, height)
@@ -71,14 +77,18 @@ object NightMerge {
 
     /**
      * Pure pixel-array version of [merge] — no Bitmap/Android framework
-     * dependency, so it's directly unit-testable on the JVM.
+     * dependency, so it's directly unit-testable on the JVM. Overwrites the
+     * input arrays; the result is the first frame's array.
      */
     internal fun mergePixels(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
         val aligned = alignFrames(framePixels, width, height)
-        return medianMerge(aligned, width, height)
+        return medianMerge(aligned, width, height, out = aligned[0])
     }
 
-    /** Shifts every frame after the first to align with the first frame's translation offset (edge-clamped). */
+    /**
+     * Shifts every frame after the first, in place, to align with the first
+     * frame's translation offset (edge-clamped). Returns [framePixels].
+     */
     internal fun alignFrames(framePixels: List<IntArray>, width: Int, height: Int): List<IntArray> {
         if (width < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1) ||
             height < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1)
@@ -93,12 +103,13 @@ object NightMerge {
         val proxyWidth = width / ALIGN_DOWNSAMPLE
         val proxyHeight = height / ALIGN_DOWNSAMPLE
 
-        return framePixels.mapIndexed { index, pixels ->
-            if (index == 0) return@mapIndexed pixels
+        for (index in 1 until framePixels.size) {
+            val pixels = framePixels[index]
             val proxy = downsampleLuma(pixels, width, height, ALIGN_DOWNSAMPLE)
             val (dx, dy) = bestShift(referenceProxy, proxy, proxyWidth, proxyHeight)
-            shiftPixels(pixels, width, height, dx * ALIGN_DOWNSAMPLE, dy * ALIGN_DOWNSAMPLE)
+            shiftPixelsInPlace(pixels, width, height, dx * ALIGN_DOWNSAMPLE, dy * ALIGN_DOWNSAMPLE)
         }
+        return framePixels
     }
 
     private fun downsampleLuma(pixels: IntArray, width: Int, height: Int, factor: Int): FloatArray {
@@ -149,21 +160,33 @@ object NightMerge {
         return bestDx to bestDy
     }
 
-    private fun shiftPixels(pixels: IntArray, width: Int, height: Int, dx: Int, dy: Int): IntArray {
-        if (dx == 0 && dy == 0) return pixels
-        val out = IntArray(pixels.size)
-        for (y in 0 until height) {
+    /**
+     * pixel(x, y) = old pixel(x + dx, y + dy), edge-clamped, without a second
+     * array. The source is always at or past the destination in the
+     * direction of the walk (rows top-down when dy >= 0, bottom-up otherwise;
+     * columns likewise with dx), so every pixel is read before it is
+     * overwritten.
+     */
+    internal fun shiftPixelsInPlace(pixels: IntArray, width: Int, height: Int, dx: Int, dy: Int) {
+        if (dx == 0 && dy == 0) return
+        val rows = if (dy >= 0) 0 until height else (height - 1) downTo 0
+        val columns = if (dx >= 0) 0 until width else (width - 1) downTo 0
+        for (y in rows) {
             val sy = (y + dy).coerceIn(0, height - 1)
-            for (x in 0 until width) {
+            for (x in columns) {
                 val sx = (x + dx).coerceIn(0, width - 1)
-                out[y * width + x] = pixels[sy * width + sx]
+                pixels[y * width + x] = pixels[sy * width + sx]
             }
         }
-        return out
     }
 
-    internal fun medianMerge(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
-        val out = IntArray(width * height)
+    /** [out] may be one of [framePixels]: each pixel is read from every frame before it is written. */
+    internal fun medianMerge(
+        framePixels: List<IntArray>,
+        width: Int,
+        height: Int,
+        out: IntArray = IntArray(width * height)
+    ): IntArray {
         val frameCount = framePixels.size
         val rBuf = IntArray(frameCount)
         val gBuf = IntArray(frameCount)
@@ -178,8 +201,8 @@ object NightMerge {
             rBuf.sort()
             gBuf.sort()
             bBuf.sort()
-            val a = (framePixels[0][i] ushr 24) and 0xFF
-            out[i] = (a shl 24) or (median(rBuf) shl 16) or (median(gBuf) shl 8) or median(bBuf)
+            val a = (framePixels[0][i] ushr 24) and 0xFF // read before out[i] is written: out may be framePixels[0]
+            out[i] =(a shl 24) or (median(rBuf) shl 16) or (median(gBuf) shl 8) or median(bBuf)
         }
         return out
     }

@@ -1,6 +1,7 @@
 package com.rrrcamera.app.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class NightMergeTest {
@@ -101,6 +102,36 @@ class NightMergeTest {
         }
         val matchRatio = matching.toFloat() / total
         assert(matchRatio > 0.9f) { "expected alignment to recover most pixels, matched ratio=$matchRatio" }
+    }
+
+    @Test
+    fun `in-place shift matches a copying shift in every direction, edges clamped`() {
+        val width = 13
+        val height = 9
+        val random = kotlin.random.Random(7)
+        val source = IntArray(width * height) { random.nextInt() }
+        for (dy in listOf(-11, -3, -1, 0, 1, 4, 11)) {
+            for (dx in listOf(-15, -5, -1, 0, 1, 6, 15)) {
+                val expected = IntArray(width * height) { i ->
+                    val sx = (i % width + dx).coerceIn(0, width - 1)
+                    val sy = (i / width + dy).coerceIn(0, height - 1)
+                    source[sy * width + sx]
+                }
+                val actual = source.copyOf()
+                NightMerge.shiftPixelsInPlace(actual, width, height, dx, dy)
+                assertEquals("dx=$dx dy=$dy", expected.toList(), actual.toList())
+            }
+        }
+    }
+
+    @Test
+    fun `median written into the first frame equals the median into a new array`() {
+        val random = kotlin.random.Random(3)
+        val frames = List(5) { IntArray(64) { random.nextInt() } }
+        val expected = NightMerge.medianMerge(frames.map { it.copyOf() }, 8, 8)
+        val inPlace = NightMerge.medianMerge(frames, 8, 8, out = frames[0])
+        assertSame(frames[0], inPlace)
+        assertEquals(expected.toList(), inPlace.toList())
     }
 
     private fun testPattern(width: Int, height: Int): IntArray = IntArray(width * height) { i ->

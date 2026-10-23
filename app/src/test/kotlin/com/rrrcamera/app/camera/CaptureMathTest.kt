@@ -87,4 +87,26 @@ class CaptureMathTest {
         assertTrue(superResApplies(2.5f))
         assertTrue(superResApplies(8f))
     }
+
+    private val mb = 1024L * 1024L
+
+    @Test
+    fun `night keeps every frame when the heap has room`() {
+        // 6 frames: 5 more arrays + decode bitmap + output bitmap = 7 x 50 MB.
+        assertEquals(6, nightFramesThatFit(6, 50 * mb, 350 * mb))
+    }
+
+    @Test
+    fun `night trims the burst to what the heap holds`() {
+        // The on-device failure: 12 MP frames, ~300 MB left -> 1 + (6 - 2) = 5.
+        assertEquals(5, nightFramesThatFit(6, 50 * mb, 300 * mb))
+        assertEquals(5, nightFramesThatFit(12, 50 * mb, 349 * mb))
+    }
+
+    @Test
+    fun `night has nothing to merge when no second frame fits`() {
+        assertEquals(1, nightFramesThatFit(6, 50 * mb, 149 * mb))
+        assertEquals(1, nightFramesThatFit(6, 50 * mb, 0L))
+        assertEquals(2, nightFramesThatFit(6, 50 * mb, 150 * mb))
+    }
 }

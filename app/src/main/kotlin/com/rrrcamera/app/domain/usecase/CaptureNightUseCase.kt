@@ -1,13 +1,17 @@
 package com.rrrcamera.app.domain.usecase
 
 import android.net.Uri
+import android.util.Log
 import com.rrrcamera.app.camera.NightMerge
+import com.rrrcamera.app.camera.nightFramesThatFit
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.NightDenoiser
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+
+private const val TAG = "CaptureNight"
 
 /**
  * Classical multi-frame night capture: [frameCount] sequential captures at
@@ -57,13 +61,15 @@ class CaptureNightUseCase(
             // bursts was a real cause on-device), the reference frame is saved
             // as it is — better than losing the shot.
             val merged = stageOrNull("night merge") {
-                var width = 0
-                var height = 0
-                val framePixels = captured.map { uri ->
-                    val frame = galleryRepository.readPhotoBitmap(uri)
-                    width = frame.width
-                    height = frame.height
-                    NightMerge.pixelsOf(frame)
+                val first = galleryRepository.readPhotoBitmap(reference)
+                val width = first.width
+                val height = first.height
+                val framePixels = mutableListOf(NightMerge.pixelsOf(first))
+                val fit = nightFramesThatFit(captured.size, width * height * 4L, availableHeapBytes())
+                if (fit < captured.size) Log.w(TAG, "night merge: heap fits $fit of ${captured.size} frames")
+                check(fit >= 2) { "not enough heap for a second frame" }
+                captured.subList(1, fit).forEach { uri ->
+                    framePixels += NightMerge.pixelsOf(galleryRepository.readPhotoBitmap(uri))
                 }
                 NightMerge.merge(framePixels, width, height)
             }
@@ -81,5 +87,10 @@ class CaptureNightUseCase(
                 captured.filter { it != kept }.forEach { galleryRepository.discard(it) }
             }
         }
+    }
+
+    private fun availableHeapBytes(): Long {
+        val runtime = Runtime.getRuntime()
+        return runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
     }
 }

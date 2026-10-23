@@ -40,10 +40,10 @@ on every phone" — that needs vivo's HAL and is impossible off vivo hardware; s
 |---|---|---|---|---|
 | Code-review fixes (Phase 1–2) | ✅ | ✅ | ❌ | device tests |
 | Design-review Phase 0 (docs) | ✅ | ✅ | n/a | — |
-| Design-review Phase 1 (safety) | ✅ | ✅ | ❌ | **device checklist** (gate for Phases 2–5) |
+| Design-review Phase 1 (safety) | ✅ | ✅ | 🟡 10 of 12 checks pass (11 partial, 3 needs you) | **check 3 (split screen) + sign-off** |
 | Design-review Phases 2–5 | ❌ | ❌ | ❌ | Phase 1 sign-off |
 | UI U1 (design tokens) | ✅ | ✅ | ✅ (screenshots) | **owner sign-off** |
-| UI U2 (swipe-mode, flip spin, vivo zoom pill) | ✅ | ❌ | ❌ | device check + U1 sign-off |
+| UI U2 (swipe-mode, flip spin, vivo zoom pill) | ✅ | ✅ | ❌ | device check + U1 sign-off |
 | Image-quality Q1 (HDR painting) | ❌ | ❌ | ❌ | none — can start now |
 | Image-quality Q2/U-Ext/U-Frag | ❌ | ❌ | ❌ | design-review Phase 4 |
 

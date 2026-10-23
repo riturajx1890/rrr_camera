@@ -60,20 +60,20 @@ Each finding against today's code. "Design" = only a doc problem; "Code" = also 
 ### Phase 1 — Safety fixes in today's code (no redesign)
 **Exit gate:** all unit tests pass, and every Phase 1 device check below passes on the vivo phone.
 
-- [ ] **1.1 Serialise each ML model (F7, F1).** New `ModelHost`: one mutex per model, lazy load on first lease, failed loads not cached, `evict()` waits for the lease in progress. Every engine runs inference through it. Native threads per tier (HIGH 4, MID/LOW 2).
+- [x] **1.1 Serialise each ML model (F7, F1).** New `ModelHost`: one mutex per model, lazy load on first lease, failed loads not cached, `evict()` waits for the lease in progress. Every engine runs inference through it. Native threads per tier (HIGH 4, MID/LOW 2).
   *Tests:* `ModelHostTest` — leases never overlap, evict waits, reload after evict, failed load retried.
-- [ ] **1.2 Camera thread confinement (F14, L6, L7).** One long-lived camera `HandlerThread` per engine; every engine call runs on it (`withContext(cameraDispatcher)` / `post`). No `join()` and no `CameraDevice.close()` on Main. JPEG decode moves off the camera thread. Lifecycle calls (open, close, record start/stop, still capture) are serialised by one mutex, so a close can't interleave with an open or a frame.
+- [x] **1.2 Camera thread confinement (F14, L6, L7).** One long-lived camera `HandlerThread` per engine; every engine call runs on it (`withContext(cameraDispatcher)` / `post`). No `join()` and no `CameraDevice.close()` on Main. JPEG decode moves off the camera thread. Lifecycle calls (open, close, record start/stop, still capture) are serialised by one mutex, so a close can't interleave with an open or a frame.
 - [ ] **1.3 Capture timeout + race-safe frame matching (F3, P8).** One permanent ImageReader listener per session closes every `Image` straight away. A pure `FrameMatcher` pairs frames with requests by sensor timestamp and job id; a timed-out job is cancelled, so its late frame is dropped. Timeout 4 s per frame → failure, shutter released.
   *Tests:* `FrameMatcherTest` — late frame from a cancelled job never reaches the next one, image-before-start ordering, bounded buffer.
 - [ ] **1.4 Recording is finalised before close (F13, L2, L4).** `pauseCamera()` / dispose / `onDisconnected` stop and save the recording first, then close. `MediaRecorder.stop()` and the file copy run on IO. Recording state lives in the engine; `VideoViewModel` reads it, so it can't stay stuck on Recording. A forced stop still publishes the clip.
-- [ ] **1.5 Safe publication on every API level (F6, X1, F15, P4).** Photos and videos are written *pending* and published only when complete: API 29+ `IS_PENDING` rows; API 24–28 a temp file in app cache, then moved into `DCIM/Camera` via a `.tmp` name + rename + MediaStore insert. HDR brackets, Night frames and AutoHDR's trial shot stay pending and are discarded, never shown. Any failure deletes the pending item. Startup sweep removes our leftover pending rows and temp files. `WRITE_EXTERNAL_STORAGE` requested at runtime on API ≤ 28.
-- [ ] **1.6 Heavy work off Main (F14, P1, P9).** `NightMerge`, `BokehBlur`, `SkinToneCorrection` run on `Default`. AutoHDR proxy and scene detection decode with `inSampleSize`. Night decodes one frame at a time into its pixel array (peak no longer holds N bitmaps). LOW tier caps Night at 4 frames.
+- [x] **1.5 Safe publication on every API level (F6, X1, F15, P4).** Photos and videos are written *pending* and published only when complete: API 29+ `IS_PENDING` rows; API 24–28 a temp file in app cache, then moved into `DCIM/Camera` via a `.tmp` name + rename + MediaStore insert. HDR brackets, Night frames and AutoHDR's trial shot stay pending and are discarded, never shown. Any failure deletes the pending item. Startup sweep removes our leftover pending rows and temp files. `WRITE_EXTERNAL_STORAGE` requested at runtime on API ≤ 28.
+- [x] **1.6 Heavy work off Main (F14, P1, P9).** `NightMerge`, `BokehBlur`, `SkinToneCorrection` run on `Default`. AutoHDR proxy and scene detection decode with `inSampleSize`. Night decodes one frame at a time into its pixel array (peak no longer holds N bitmaps). LOW tier caps Night at 4 frames.
   *Tests:* `sampleSizeFor` cases.
-- [ ] **1.7 HDR brackets in EV, clamped symmetrically (F5 part).** ±2 EV converted with the device's step, shrunk evenly so both brackets fit the range.
+- [x] **1.7 HDR brackets in EV, clamped symmetrically (F5 part).** ±2 EV converted with the device's step, shrunk evenly so both brackets fit the range.
   *Tests:* `HdrBracketTest` — 1/2, 1/3, 1/6 steps; base near either limit; tiny range.
-- [ ] **1.8 SuperRes never lowers resolution (F11 part, P10).** Runs only at ≥ 2.5× pure digital zoom.
+- [x] **1.8 SuperRes never lowers resolution (F11 part, P10).** Runs only at ≥ 2.5× pure digital zoom.
   *Tests:* gate thresholds.
-- [ ] **1.9 UI gating + reopen keys (X2, F4 part, L1).** Flip, mode bar and gallery are disabled while capturing or recording (both layouts). Viewfinder no longer reopens on `jpegQuality` / video quality, and on video fps/stabilisation only in Video mode. The SurfaceTexture is released only after the camera has closed (`onSurfaceTextureDestroyed` returns `false`).
+- [x] **1.9 UI gating + reopen keys (X2, F4 part, L1).** Flip, mode bar and gallery are disabled while capturing or recording (both layouts). Viewfinder no longer reopens on `jpegQuality` / video quality, and on video fps/stabilisation only in Video mode. The SurfaceTexture is released only after the camera has closed (`onSurfaceTextureDestroyed` returns `false`).
 - [ ] **1.10 Failures reach the user (F18, A7).** Capture/record failures set a durable `captureError` state, shown until dismissed, so a failure isn't lost if no one was listening.
   Sign-off: ____ / ____ / ____
 
@@ -149,6 +149,46 @@ ones older than the current process.
 - **Not verified:** anything that needs the Camera2 HAL, MediaStore or a real device — that's the
   device checklist.
 
+## Phase 1 — device results (2026-10-23, vivo V2548 API 36 over adb + API 28 emulator)
+Driven over adb (taps, `dumpsys media.camera` CONNECT events, MediaStore queries, `ls` of
+`DCIM/Camera` incl. `.pending-*` files, `dumpsys gfxinfo`, `dumpsys activity exit-info`).
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ 2 rounds (owner: "2 images each is enough") | Night 6f → Portrait straight after, ×2 (+ a 3rd Night): same pid throughout, no exit-info entry, no OOM / "night merge failed" in logcat; Night JPEGs ~2.1 MB (merged) vs 3.6 MB for the unmerged frame before the fix |
+| 2 | ✅ | Home mid-recording → clip published (1080p); stop + Home at once → published; UI idle on return |
+| 3 | **Needs owner** — vivo ignores adb split-screen/freeform launches | Full-screen stock camera: clip saved, then our backgrounded process was LMK-killed (`LOW_MEMORY`, not a crash). `onDisconnected` while visible not exercised |
+| 4 | ✅ flip / mode bar / gallery / swipe blocked mid-burst. **Found:** Night frame picker (3f–12f) still active → fixed; re-check ✅ (12f tapped during each burst, stayed on 6f) | taps during burst: same camera id, same mode, app stayed resumed |
+| 5 | ✅ (preset taps; pinch not scriptable) | 11 fast flips → front (cam 1), upright; 11 fast lens taps → ends on the last tapped lens, same pid |
+| 6 | ✅ | JPEG 100→95→97: CONNECT count unchanged (3 → 3); setting persisted |
+| 7 | ✅ | burst frames only ever `.pending-…RRR_NIGHT_n` on disk, 0 visible rows until the one final photo |
+| 8 | ✅ after a fix (below) | API 28 emulator: storage permission asked; photo + HDR + 5.4 s video in DCIM, no `.tmp`, app cache empty |
+| 9 | ✅ | 60 s 4K (3840×2160, 395 MB) → stop: worst frame 57 ms, 99th pct 48 ms (gfxinfo instead of Perfetto) |
+| 10 | ✅ full-res part | 2x (main, digital) and 6x (tele + 2x digital) both 3072×4096. Super-res half n/a on this phone: 3x is optical, the ≥2.5× digital gate starts past 7.5x |
+| 11 | ✅ at 0 EV, ✗ at +3 EV | 0 EV: brackets mean luma 85 / 123 / 188. +3 EV (range ±4, step 1/10 → ±1 EV room): UNDER not darker than normal — AE hadn't settled in the fixed 400 ms (Phase 4.4) |
+| 12 | ✅ | force-stop mid-Night left 6 `.pending` frames; relaunch: "swept 6 pending row(s)", nothing visible |
+
+**Bugs found on device and fixed (same commit as this table):**
+- **Night never merged on the vivo phone** — `night merge failed, skipped: OutOfMemoryError`; the
+  user silently got one unmerged frame. A 6-frame 12 MP burst held 6 frame arrays + up to 5 shifted
+  copies + a median array + the output bitmap (~550 MB of a 512 MB heap). Now: alignment shifts in
+  place, the median is written into frame 0, the other frames are dropped before the output bitmap,
+  and `nightFramesThatFit` trims the burst to the free heap (9f/12f never fit). After: 6 frames merge
+  on device, no OOM. *Tests:* `NightMergeTest` +2 (in-place shift = copying shift for every
+  direction incl. clamped edges; in-place median = new-array median), `CaptureMathTest` +3.
+- **Video failed on any device without an HEVC encoder** (`useH265 = true` hard-coded; API 28
+  emulator: "Failed to create video encoder"). `VideoRecorder` now uses HEVC only if
+  `MediaCodecList` has an encoder for that size and fps, else H.264.
+- Night frame picker enabled mid-burst (above); "HDR·ON" wrapped onto two lines in its 48 dp box →
+  ON is "HDR" in the active colour.
+
+After the fixes, a 1080p clip on the vivo is still HEVC (`hvc1` box), and the HDR label fits on one line.
+
+**Still open:** check 3 by hand (put rrr and the stock camera in split screen, record in rrr, open
+the stock camera's preview → clip saved, "tap to retry", retry works). Step 1.4 stays unticked until
+then. 1.3 (capture timeout) and 1.10 (durable error state) have no device check that forces their
+failure path; covered by unit tests and left unticked rather than claimed.
+
 ## Side task A — preview framing (found on device, 2026-10-23)
 Not a review finding; both bugs predate Phase 1 (transform from 2026-08-25, `1c7b4da`).
 
@@ -184,3 +224,7 @@ Not a review finding; both bugs predate Phase 1 (transform from 2026-08-25, `1c7
 - 2026-10-15 — Plan written. Phase 0 done (doc 03 rev 2).
 - 2026-10-23 — Phase 1 steps 1.1–1.10 coded with unit tests; lint clean; device checks pending.
 - 2026-10-23 — Side task A (preview zoom + 16:9 video) coded; 130 unit tests pass, lint 0 errors; device check pending.
+- 2026-10-23 — Phase 1 device checklist run over adb (vivo + API 28 emulator): 2, 5–10, 12 pass;
+  11 passes at 0 EV only (Phase 4.4); 1 (2 rounds) and the 4 re-check pass; 3 needs the owner (split screen). Fixed on the way: Night OOM (never
+  merged), HEVC-only video, frame picker gating, HDR label wrap. 1.1, 1.2, 1.5–1.9 ticked; 1.3, 1.4, 1.10 open. 150 unit
+  tests, lint 0 errors.

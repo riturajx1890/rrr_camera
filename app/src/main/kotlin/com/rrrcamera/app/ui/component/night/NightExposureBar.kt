@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraAlpha
@@ -25,9 +26,14 @@ private val FRAME_COUNTS = listOf(3, 6, 9, 12)
 fun NightExposureBar(
     selectedFrameCount: Int,
     onFrameCountSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(CameraSpacing.xl)) {
+    // Disabled during a burst like the mode bar: the count is read when the shutter is pressed.
+    Row(
+        modifier = modifier.alpha(if (enabled) 1f else CameraAlpha.disabled),
+        horizontalArrangement = Arrangement.spacedBy(CameraSpacing.xl)
+    ) {
         for (count in FRAME_COUNTS) {
             val isSelected = count == selectedFrameCount
             Text(
@@ -35,7 +41,7 @@ fun NightExposureBar(
                 color = if (isSelected) CameraAccent else CameraOnSurface.copy(alpha = CameraAlpha.muted),
                 style = CameraText.label,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.clickable { onFrameCountSelected(count) }
+                modifier = Modifier.clickable(enabled = enabled) { onFrameCountSelected(count) }
             )
         }
     }

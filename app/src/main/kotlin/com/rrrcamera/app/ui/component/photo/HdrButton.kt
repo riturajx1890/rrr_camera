@@ -16,6 +16,8 @@ import com.rrrcamera.app.ui.theme.CameraText
  * without a real build, and this project has been burned by that guess
  * before (see FlashButton/PhotoTimer's own comments on similar calls).
  * Taps cycle OFF -> ON -> AUTO -> OFF (see CameraViewModel.cycleHdrMode).
+ * ON is "HDR" in the active colour: "HDR·ON" is wider than the 48 dp box and
+ * wrapped onto two lines on device.
  */
 @Composable
 fun HdrButton(
@@ -25,7 +27,7 @@ fun HdrButton(
 ) {
     val label = when (mode) {
         HdrMode.OFF -> "HDR"
-        HdrMode.ON -> "HDR·ON"
+        HdrMode.ON -> "HDR"
         HdrMode.AUTO -> "HDR·A"
     }
     val description = when (mode) {
@@ -34,6 +36,6 @@ fun HdrButton(
         HdrMode.AUTO -> "HDR auto"
     }
     CameraControlBox(onClick = onClick, modifier = modifier.semantics { contentDescription = description }) {
-        Text(text = label, style = CameraText.label, color = cameraControlTint(active = mode != HdrMode.OFF))
+        Text(text = label, style = CameraText.label, color = cameraControlTint(active = mode != HdrMode.OFF), maxLines = 1)
     }
 }

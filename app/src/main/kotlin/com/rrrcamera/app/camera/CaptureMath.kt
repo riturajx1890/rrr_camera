@@ -24,6 +24,21 @@ internal fun hdrBracketSteps(base: Int, evPerStep: Float, min: Int, max: Int, ta
 }
 
 /**
+ * How many of [requested] night frames the merge can hold, given the
+ * first frame's array is already in memory and [availableBytes] of heap is
+ * left. Each further frame needs one array of [frameBytes]; two more are
+ * kept back for the decode bitmap of the frame being read and the merged
+ * output bitmap. A 6-frame 12 MP burst asked for ~550 MB and ran out of a
+ * 512 MB heap on the vivo test phone, and 9/12 frames can never fit, so
+ * the burst is trimmed instead of failing. Below 2 there's nothing to merge.
+ */
+internal fun nightFramesThatFit(requested: Int, frameBytes: Long, availableBytes: Long): Int {
+    if (frameBytes <= 0L) return requested
+    val more = (availableBytes / frameBytes - 2).coerceAtLeast(0L)
+    return minOf(requested.toLong(), 1L + more).toInt()
+}
+
+/**
  * Largest power-of-two BitmapFactory inSampleSize that still keeps the
  * decoded image's shorter side at least [minShortSide] px. Used for the
  * AutoHDR proxy and scene detection, which only need a few hundred pixels

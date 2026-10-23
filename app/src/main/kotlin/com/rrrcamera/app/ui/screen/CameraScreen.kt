@@ -191,7 +191,8 @@ fun CameraScreen(
             CaptureMode.NIGHT -> Column(modifier = barModifier.padding(horizontal = CameraSpacing.lg, vertical = CameraSpacing.sm)) {
                 NightExposureBar(
                     selectedFrameCount = nightFrameCount,
-                    onFrameCountSelected = cameraViewModel::setNightFrameCount
+                    onFrameCountSelected = cameraViewModel::setNightFrameCount,
+                    enabled = !isBusy
                 )
             }
             else -> PhotoControlsBar(
