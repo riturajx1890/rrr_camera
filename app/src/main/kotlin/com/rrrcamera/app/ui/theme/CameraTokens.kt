@@ -41,6 +41,8 @@ object CameraSize {
     val sliderThickness = 32.dp
     val modeItemWidth = 100.dp
     val modeBarHeight = 40.dp
+    /** Diameter of a single lens-preset circle in the zoom pill (vivo-style). */
+    val zoomButton = 36.dp
     val hairline = 1.dp
     val stroke = 1.5.dp
     val strokeBold = 2.dp
@@ -75,6 +77,10 @@ object CameraAlpha {
 object CameraMotion {
     const val FAST_MS = 150
     const val STANDARD_MS = 250
+    /** Mode-carousel colour/scroll animation when the mode changes (bar tap or preview swipe). */
+    const val MODE_SWAP_MS = 250
+    /** The flip-camera button's spin when tapped. */
+    const val FLIP_SPIN_MS = 400
 }
 
 /** Text styles for camera chrome. Inter, sized for glanceable labels over a live preview. */

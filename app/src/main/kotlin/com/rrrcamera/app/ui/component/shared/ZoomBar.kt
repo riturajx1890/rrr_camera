@@ -3,8 +3,12 @@ package com.rrrcamera.app.ui.component.shared
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,16 +17,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraAlpha
 import com.rrrcamera.app.ui.theme.CameraBackground
 import com.rrrcamera.app.ui.theme.CameraOnSurface
 import com.rrrcamera.app.ui.theme.CameraRadius
+import com.rrrcamera.app.ui.theme.CameraSize
 import com.rrrcamera.app.ui.theme.CameraSpacing
 import com.rrrcamera.app.ui.theme.CameraText
 import kotlin.math.abs
@@ -31,12 +39,15 @@ private const val PIXELS_PER_STEP = 20f
 private const val SNAP_THRESHOLD = 0.15f
 
 /**
- * Horizontal drag-to-zoom pill row — ported from the reference app's
- * ZoomControl: dragging anywhere on the bar changes zoom continuously, with
- * a magnetic snap toward each real physical-lens tick (see LensDetector);
- * the currently-active tick shows the live zoom value as a filled gold pill
- * instead of the physical lens's own fixed ratio, tapping the pill snaps
- * back to that lens's exact ratio.
+ * Zoom pill, modelled on the vivo camera's `ZoomCircleGroup`: a translucent
+ * rounded bar holding one circular button per real physical-lens tick (see
+ * LensDetector). Dragging anywhere on the bar changes zoom continuously, with
+ * a magnetic snap toward each tick. The lens currently in use is a filled gold
+ * circle showing the live zoom value; the others are dimmed circles showing
+ * their own fixed ratio, and tapping one snaps straight to that lens.
+ *
+ * Same drag/snap/haptic behaviour as before — only the look changed from a
+ * text row with dotted separators to vivo's circle group.
  */
 @Composable
 fun ZoomBar(
@@ -47,16 +58,19 @@ fun ZoomBar(
     onZoomChanged: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (ticks.size < 2) return
+    val buttonZooms = buildZoomPresets(ticks, minZoom, maxZoom)
+    if (buttonZooms.size < 2) return
     val haptic = LocalHapticFeedback.current
     val latestRatio by rememberUpdatedState(currentRatio)
     var dragZoom by remember { mutableFloatStateOf(currentRatio) }
 
-    val buttonZooms = remember(ticks, minZoom, maxZoom) { buildButtonZooms(ticks, minZoom, maxZoom) }
     val activeBase = buttonZooms.lastOrNull { currentRatio >= it - 0.01f } ?: buttonZooms.first()
 
-    CameraPill(
+    Row(
         modifier = modifier
+            .clip(RoundedCornerShape(CameraRadius.pill))
+            .background(Color.Black.copy(alpha = CameraAlpha.scrim))
+            .padding(horizontal = CameraSpacing.xs, vertical = CameraSpacing.xxs)
             .pointerInput(minZoom, maxZoom, buttonZooms) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragZoom = latestRatio },
@@ -80,46 +94,82 @@ fun ZoomBar(
                         }
                     }
                 )
-            }
+            },
+        horizontalArrangement = Arrangement.spacedBy(CameraSpacing.xxs),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        buttonZooms.forEachIndexed { index, z ->
-            val isBase = z == activeBase
-            val isExact = abs(z - currentRatio) < 0.05f
-            val displayValue = if (isBase) currentRatio else z
-
-            if (isBase && !isExact) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(CameraRadius.md))
-                        .background(CameraAccent)
-                        .clickable { onZoomChanged(z) }
-                        .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
-                ) {
-                    Text(text = formatZoom(displayValue), color = CameraBackground, style = CameraText.label)
-                }
-            } else {
-                Text(
-                    text = formatZoom(displayValue),
-                    color = if (isExact) CameraAccent else CameraOnSurface,
-                    style = CameraText.label,
-                    modifier = Modifier
-                        .clickable { onZoomChanged(z) }
-                        .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
-                )
-            }
-            if (index < buttonZooms.lastIndex) {
-                Text(text = " · · · ", color = CameraOnSurface.copy(alpha = CameraAlpha.faint), style = CameraText.badge)
-            }
+        buttonZooms.forEach { z ->
+            val isActive = z == activeBase
+            val displayValue = if (isActive) currentRatio else z
+            ZoomPresetButton(
+                label = formatZoom(displayValue),
+                active = isActive,
+                onClick = { onZoomChanged(z) }
+            )
         }
     }
 }
 
-/** Real physical-lens ticks plus 1.0x (if in range) — the extra synthetic 2x/digital-zoom markers this used to add cluttered the bar with steps that aren't distinct lenses; continuous drag between the remaining ticks already covers every ratio in between. The one synthetic tick kept is a 2x digital-zoom preset (pure in-sensor crop on the main lens, no lens switch involved) for devices with no real telephoto beyond 1x, so those users aren't left with only a 1x button. */
-private fun buildButtonZooms(ticks: List<Float>, minZoom: Float, maxZoom: Float): List<Float> {
-    val zooms = ticks.toMutableSet()
-    if (zooms.none { abs(it - 1f) < 0.01f } && minZoom <= 1f && maxZoom >= 1f) zooms += 1f
-    if (zooms.none { it > 1.5f } && maxZoom >= 2f) zooms += 2f
-    return zooms.sorted()
+/**
+ * One lens-preset circle. Active (the lens in use) is a filled accent disc
+ * with dark text showing the live ratio; inactive is a dimmed circle showing
+ * its own fixed ratio.
+ */
+@Composable
+private fun ZoomPresetButton(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(CameraSize.zoomButton)
+            .clip(CircleShape)
+            .background(if (active) CameraAccent else Color.Transparent)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) CameraBackground else CameraOnSurface.copy(alpha = CameraAlpha.muted),
+            style = CameraText.label
+        )
+    }
+}
+
+/**
+ * The preset buttons the zoom pill shows, derived from the physical lenses the
+ * device actually has. [ticks] are the real per-lens ratios (e.g. 0.6 / 1 / 3),
+ * which is `config.availableZoomRatios`:
+ *
+ *  - an **ultra-wide** (any lens below 1x) adds its own ratio, e.g. 0.6x;
+ *  - the **main** lens always gives 1x, plus a 2x digital-crop preset;
+ *  - a **telephoto** (any lens above 1x) adds its ratio *and twice it*, e.g. a
+ *    3x tele adds 3x and 6x.
+ *
+ * So UW + main + 3x tele → `0.6x · 1x · 2x · 3x · 6x`; a main-only phone →
+ * `1x · 2x`. Everything is clamped to [minZoom]..[maxZoom] (a 6x preset is
+ * dropped on a phone that only reaches 4x) and de-duplicated within a small
+ * epsilon, so a tele that happens to sit at ~2x never prints 2x twice.
+ */
+internal fun buildZoomPresets(ticks: List<Float>, minZoom: Float, maxZoom: Float): List<Float> {
+    val result = mutableListOf<Float>()
+    fun add(value: Float) {
+        if (value < minZoom - 0.01f || value > maxZoom + 0.01f) return
+        if (result.none { abs(it - value) < 0.05f }) result += value
+    }
+    // Ultra-wide lenses (below 1x) show their own ratio.
+    ticks.filter { it < 0.95f }.sorted().forEach { add(it) }
+    // Main lens.
+    add(1f)
+    // Telephoto lenses (above 1x): the lens ratio and twice it (a common long preset).
+    ticks.filter { it > 1.9f }.sorted().forEach { tele ->
+        add(tele)
+        add(tele * 2f)
+    }
+    // A 2x digital-crop preset on the main lens — unless a real lens already sits near 2x.
+    if (result.none { abs(it - 2f) < 0.3f }) add(2f)
+    return result.sorted()
 }
 
 private fun formatZoom(value: Float): String =

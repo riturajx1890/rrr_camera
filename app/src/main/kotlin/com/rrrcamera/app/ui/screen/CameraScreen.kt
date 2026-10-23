@@ -65,6 +65,7 @@ import com.rrrcamera.app.ui.component.shared.GridOverlay
 import com.rrrcamera.app.ui.component.shared.LockedFocusRing
 import com.rrrcamera.app.ui.component.shared.ManualFocusSlider
 import com.rrrcamera.app.ui.component.shared.ModeBar
+import com.rrrcamera.app.ui.component.shared.modeSwipe
 import com.rrrcamera.app.ui.component.shared.SceneSuggestionBadge
 import com.rrrcamera.app.ui.component.shared.SettingsBottomSheet
 import com.rrrcamera.app.ui.component.shared.StillShutter
@@ -141,13 +142,10 @@ fun CameraScreen(
     var lockedFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var isExposureSliderOpen by remember { mutableStateOf(false) }
 
-    val zoomTicks = if (config.availableZoomRatios.size > 1) {
-        config.availableZoomRatios
-    } else if (config.zoomMaxRatio >= 1.9f) {
-        listOf(1f, 2f)
-    } else {
-        listOf(1f)
-    }
+    // Pass the device's real physical-lens ratios straight through; the zoom
+    // pill derives its presets (UW / 1x / 2x / tele + 2×tele) from them — see
+    // buildZoomPresets.
+    val zoomTicks = config.availableZoomRatios.ifEmpty { listOf(1f) }
 
     val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -232,7 +230,12 @@ fun CameraScreen(
                 // panel below overlays the frame's bottom edge.
                 val (previewWidth, previewHeight) = fitPreview(maxWidth.value, maxHeight.value, VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
                 val panelOverlap = (videoPanelHeight - (maxHeight - previewHeight.dp)).coerceAtLeast(0.dp)
-                Box(modifier = Modifier.align(Alignment.TopCenter).size(previewWidth.dp, previewHeight.dp)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .size(previewWidth.dp, previewHeight.dp)
+                        .modeSwipe(enabled = !isBusy, currentMode = config.mode, onModeSelected = cameraViewModel::selectMode)
+                ) {
                     Viewfinder(
                         cameraViewModel = cameraViewModel,
                         modifier = Modifier.fillMaxSize(),
@@ -366,6 +369,7 @@ fun CameraScreen(
                 .offset(y = spec.viewfinderTop.dp)
                 .fillMaxWidth()
                 .height(spec.viewfinderHeight.dp)
+                .modeSwipe(enabled = !isBusy, currentMode = config.mode, onModeSelected = cameraViewModel::selectMode)
         ) {
             Viewfinder(
                 cameraViewModel = cameraViewModel,

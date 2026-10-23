@@ -32,14 +32,17 @@ import com.rrrcamera.app.ui.theme.CameraSize
 import com.rrrcamera.app.ui.theme.CameraText
 
 // Portrait · Night · Photo · Video, centered on Photo — matches the reference
-// app's mode bar. Pro isn't shown here (it has no dedicated UI yet); the
-// CaptureMode enum itself is untouched.
-private val MODES = listOf(
+// app's mode bar. The order comes from SWIPEABLE_MODES so the bar and the
+// preview swipe can't disagree; this only pairs each mode with its label. Pro
+// isn't shown here (it has no dedicated UI yet); the CaptureMode enum itself
+// is untouched.
+private val MODE_LABELS = mapOf(
     CaptureMode.PORTRAIT to AppStrings.MODE_PORTRAIT,
     CaptureMode.NIGHT to AppStrings.MODE_NIGHT,
     CaptureMode.PHOTO to AppStrings.MODE_PHOTO,
     CaptureMode.VIDEO to AppStrings.MODE_VIDEO
 )
+private val MODES = SWIPEABLE_MODES.map { it to MODE_LABELS.getValue(it) }
 private val ITEM_WIDTH = CameraSize.modeItemWidth
 
 /** Photo, Video, Portrait, and Night are all wired to real capture pipelines now — Pro is still an inert label. */
@@ -81,7 +84,7 @@ fun ModeBar(
                         isSelected -> CameraAccent
                         else -> CameraOnSurface.copy(alpha = CameraAlpha.muted)
                     },
-                    animationSpec = tween(CameraMotion.STANDARD_MS),
+                    animationSpec = tween(CameraMotion.MODE_SWAP_MS),
                     label = "modeColor"
                 )
 

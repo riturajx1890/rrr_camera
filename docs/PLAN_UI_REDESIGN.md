@@ -54,12 +54,14 @@ every target ≥ 48 dp; a photo taken with the phone sideways displays upright.
 - [ ] U2.1 Top bar per mode, ≤ 5 icons, one style.
 - [ ] U2.2 Bottom: swipe-to-change-mode on the preview; one morphing shutter; rounded-square
   thumbnail with capture animation; flip spin.
-  - 2026-10-23: **swipe-to-change-mode** and **flip spin** coded (uncommitted). New `ModeSwipe.kt`
-    (`SWIPEABLE_MODES` single source of order, pure `modeAfterSwipe`, `Modifier.modeSwipe` gated off
-    while busy), `FlipCameraButton` spins a half-turn per tap, motion tokens `MODE_SWAP_MS` /
-    `FLIP_SPIN_MS` added. 7 JVM tests (`ModeSwipeTest`) pass; full suite + lint clean. **Remaining:**
-    morphing shutter, thumbnail capture animation. **Device check pending** (swipe all four modes,
-    stops at ends, not triggered by tap-to-focus, flip spins).
+  - 2026-10-23: **swipe-to-change-mode**, **flip spin**, and the **lens-aware zoom pill** coded and
+    committed. New `ModeSwipe.kt` (`SWIPEABLE_MODES` single source of order, pure `modeAfterSwipe`,
+    `Modifier.modeSwipe` gated off while busy), `FlipCameraButton` spins a half-turn per tap, motion
+    tokens `MODE_SWAP_MS` / `FLIP_SPIN_MS` added. `ZoomBar` presets now derive from the device's real
+    lenses via `buildZoomPresets` (UW→0.6x, main→1x+2x, tele→ratio+2×, e.g. 3x+6x). 15 new JVM tests
+    (`ModeSwipeTest` 7, `ZoomPresetsTest` 8) pass; full suite + lint clean. **Remaining:** morphing
+    shutter, thumbnail capture animation. **Device check pending** (swipe all four modes, stops at
+    ends, not triggered by tap-to-focus; flip spins; tele phone shows 3x/6x, UW shows 0.6x).
 - [ ] U2.3 Exposure sun slider beside the focus ring; single toast pill.
 - [ ] U2.4 Icons rotate with the phone; `JPEG_ORIENTATION` from device orientation.
 - [ ] U2.5 Hide RAW toggle until RAW exists; settings sheet + gallery on tokens.
@@ -90,7 +92,9 @@ frame-time check (Perfetto) per phase gate; U2 before design-review Phase 3.
 ## Change log
 - 2026-10-23 — Plan written; defaults taken for the four open decisions.
 - 2026-10-23 — U1 done in one commit (tokens and blocks are used by the migration, so they ship together); awaiting sign-off.
-- 2026-10-23 — U2 partial: swipe-to-change-mode + flip spin coded with tests (uncommitted); zoom pill
-  remodelled on vivo's `ZoomCircleGroup` (circular lens-preset buttons, active filled + live ratio) in
-  `ZoomBar`, built in Compose with rrr tokens, no assets copied (see
+- 2026-10-23 — U2 partial: swipe-to-change-mode + flip spin coded with tests; zoom pill remodelled on
+  vivo's `ZoomCircleGroup` (circular lens-preset buttons, active filled + live ratio) in `ZoomBar`,
+  built in Compose with rrr tokens, no assets copied (see
   [design/05](design/05-vivo-reference-and-universal.md) §2.6). Device check pending.
+- 2026-10-23 — U2 interaction set committed (swipe-to-mode, flip spin, zoom pill, lens-aware presets);
+  boxes stay unticked until the device check passes.
