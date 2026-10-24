@@ -1,6 +1,11 @@
 package com.rrrcamera.app.ui.screen
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.rrrcamera.app.data.model.MediaItem
@@ -66,6 +73,22 @@ fun GalleryScreen(
     val items by galleryViewModel.items.collectAsStateWithLifecycle()
     val isLoading by galleryViewModel.isLoading.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    // Without read access MediaStore only returns files this install created,
+    // so after a reinstall (or for clips saved before one) the gallery looked
+    // empty. Asked here, when the gallery is opened, not at launch. Either
+    // answer reloads: a denial still lists what the app itself saved.
+    val requestRead = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        galleryViewModel.refresh()
+    }
+    LaunchedEffect(Unit) {
+        // The list used to load once at app start, so shots taken since were missing.
+        galleryViewModel.refresh()
+        val missing = mediaReadPermissions().filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) requestRead.launch(missing.toTypedArray())
+    }
 
     Box(modifier = modifier.fillMaxSize().background(CameraBackground)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -112,6 +135,13 @@ fun GalleryScreen(
         }
     }
 }
+
+private fun mediaReadPermissions(): List<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
 
 private fun openInSystemViewer(context: android.content.Context, item: MediaItem) {
     val mimeType = context.contentResolver.getType(item.uri) ?: if (item is MediaItem.Video) "video/*" else "image/*"
