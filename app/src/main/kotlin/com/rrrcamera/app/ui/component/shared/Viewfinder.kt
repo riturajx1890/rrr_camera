@@ -1,6 +1,8 @@
 package com.rrrcamera.app.ui.component.shared
 
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.view.TextureView
@@ -16,7 +18,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
@@ -25,6 +32,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rrrcamera.app.camera.FilterPreview
+import com.rrrcamera.app.core.tuning.FilterProfile
 import com.rrrcamera.app.data.model.SurfaceToken
 import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.viewmodel.CameraViewModel
@@ -33,6 +42,8 @@ import com.rrrcamera.app.viewmodel.CameraViewModel
 fun Viewfinder(
     cameraViewModel: CameraViewModel,
     modifier: Modifier = Modifier,
+    /** The filter to preview live (null = none, e.g. Video, which doesn't record filters). */
+    previewFilter: FilterProfile? = null,
     onFocusTap: (Offset) -> Unit = {},
     onFocusLongPress: (Offset) -> Unit = {}
 ) {
@@ -135,8 +146,34 @@ fun Viewfinder(
     // tracking.
     val latestConfig by rememberUpdatedState(config)
 
+    // Live filter preview (FilterPreview): a colour matrix on the TextureView's
+    // layer paint, so the GPU recolours the preview at no per-pixel cost.
+    LaunchedEffect(previewFilter) {
+        val matrix = previewFilter?.let { FilterPreview.colorMatrix(it) }?.takeUnless { FilterPreview.isIdentity(it) }
+        textureView.setLayerPaint(matrix?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
+    }
+    val vignette = previewFilter?.vignetteStart?.let { start -> start to (previewFilter.vignetteEnd ?: start) }
+
     AndroidView(
         modifier = modifier
+            .drawWithContent {
+                drawContent()
+                // Same falloff as FilterRenderer: up to 40 % darker, smoothstep
+                // over the normalized distance from the centre.
+                if (vignette != null) {
+                    scale(scaleX = size.width, scaleY = size.height, pivot = Offset.Zero) {
+                        val stops = (0..8).map { k ->
+                            val d = k / 8f * 0.75f
+                            val t = ((d - vignette.first) / (vignette.second - vignette.first)).coerceIn(0f, 1f)
+                            (d / 0.75f) to Color.Black.copy(alpha = 0.4f * t * t * (3f - 2f * t))
+                        }.toTypedArray()
+                        drawRect(
+                            brush = Brush.radialGradient(*stops, center = Offset(0.5f, 0.5f), radius = 0.75f),
+                            size = Size(1f, 1f)
+                        )
+                    }
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->

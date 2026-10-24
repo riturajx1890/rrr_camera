@@ -12,7 +12,7 @@ interface GalleryRepository {
      * startup sweep removes any a dead process left behind. Readable,
      * overwritable and deletable by this app like a published one.
      */
-    suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri
+    suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int, exifSource: ByteArray? = null): Uri
 
     /** Same, from the camera's JPEG bytes written as they are (no re-encode). */
     suspend fun createPendingPhotoFromJpeg(displayName: String, jpeg: ByteArray): Uri

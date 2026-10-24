@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rrrcamera.app.data.model.CaptureMode
+import com.rrrcamera.app.domain.usecase.isLook
 import com.rrrcamera.app.ui.component.night.NightExposureBar
 import com.rrrcamera.app.ui.component.photo.PhotoControlsBar
 import com.rrrcamera.app.ui.component.photo.PhotoModeIndicator
@@ -375,6 +376,8 @@ fun CameraScreen(
             Viewfinder(
                 cameraViewModel = cameraViewModel,
                 modifier = Modifier.fillMaxSize(),
+                // What the shot will look like; Main is the camera's own rendering (no pass).
+                previewFilter = selectedFilter?.takeIf { it.isLook() }?.profile,
                 onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
                 onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
             )
@@ -486,8 +489,8 @@ fun CameraScreen(
                 GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery, enabled = !isBusy)
                 StillShutter(
                     onCapture = when (config.mode) {
-                        CaptureMode.PORTRAIT -> cameraViewModel::capturePortraitPhoto
-                        CaptureMode.NIGHT -> cameraViewModel::captureNightPhoto
+                        CaptureMode.PORTRAIT -> { { cameraViewModel.capturePortraitPhoto(selectedFilter) } }
+                        CaptureMode.NIGHT -> { { cameraViewModel.captureNightPhoto(selectedFilter) } }
                         else -> { { cameraViewModel.capturePhoto(selectedFilter) } }
                     },
                     isCapturing = isCapturing

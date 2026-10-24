@@ -110,6 +110,31 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
   let a wide-gamut capture silently become sRGB.
   *Tests (device):* a Display-P3 capture stays P3 (or is deliberately, correctly converted) through
   a processed path; saturation measured against the passthrough version.
+  - 2026-10-24 **done ahead of Phase 4, with the filter fixes the owner asked for ("all filters and
+    colour should work perfectly").** Found and fixed:
+    1. *Colour space:* `getPixels`/`setPixels` convert to sRGB and `createBitmap(w, h, cfg)` is sRGB,
+       so every processed shot lost wide gamut and its ICC profile even though the decode kept it.
+       New `PixelIo` (`readArgb` / `createArgbBitmap` / `pixelSpace`) copies pixels raw and writes the
+       result in the source's colour space, which `Bitmap.compress` tags with the matching ICC. Used
+       by FilterRenderer, HdrMerge, NightMerge, BokehBlur. ML inputs stay sRGB on purpose.
+    2. *EXIF on processed shots:* `capturePendingPhoto` now copies the HAL EXIF into the pending file
+       (orientation normal — those pixels are upright), and `overwritePhoto` carries every tag across
+       the re-encode (`ExifCopy`: capture settings, device, time, GPS; not size/thumbnail/colour-space).
+    3. *Filters ignored outside Photo:* HDR (ON and AUTO's HDR branch), Night and Portrait now apply
+       the selected filter as their last stage (`applyLook` in CaptureStages), including when their
+       own processing falls back to the plain frame. Main = no pass everywhere (owner decision).
+    4. *No live filter preview:* the viewfinder showed nothing until after the shot. `FilterPreview`
+       turns a profile into a colour matrix (tone curve as the line through 25 %/75 %, then
+       saturation) on the TextureView's layer paint, plus the vignette as an overlay. Photo modes
+       only — Video doesn't record filters, so it isn't previewed there.
+  - Not fixable here: every `.cube` LUT under `assets/luts/` is an identity placeholder (no real
+    grade data exists), so a filter's look is its saturation/contrast/tone-curve/vignette values.
+  - *Tests:* `FilterPreviewTest` 4 (neutral = identity; every filter's preview within 14 levels of
+    the saved photo on mid-tone colours; Main isn't a look; raw pixel layout round trip). 172 pass.
+  - Emulator (API 28), ZEISS selected: preview changes; Photo / HDR / Night / Portrait saves all
+    carry the look (mean chroma 128–131 vs 111 untouched) and keep 27 EXIF tags (model, ISO…),
+    upright. **Still to check on the vivo:** whether its JPEGs are wide-gamut at all (if they're
+    sRGB, (1) changes nothing visible there), preview vs saved photo per filter, colours vs stock.
   Sign-off: ____ / ____ / ____
 
 ### Phase Q3 — Adopt the portable Camera2 keys  *(small; independent)*
@@ -186,3 +211,5 @@ fusion/alignment failure, so a bad merge can never lose the shot.
 - 2026-10-24 — Order set: Q2.1 then Q1, before design-review Phase 3. Q2.1 plain-photo passthrough
   coded (Main filter = untouched, owner decision); emulator check passes, vivo check pending.
 - 2026-10-24 — Q1.1 multi-scale fusion + Q1.2 MTB alignment coded with tests; vivo check pending.
+- 2026-10-24 — Q2.2 colour space + EXIF kept through processing; filters applied in every mode and
+  previewed live. Emulator checks pass; vivo check pending.

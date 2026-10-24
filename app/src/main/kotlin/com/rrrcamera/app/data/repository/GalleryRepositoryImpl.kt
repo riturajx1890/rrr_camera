@@ -10,8 +10,10 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.camera.sampleSizeFor
+import com.rrrcamera.app.data.datasource.ExifCopy
 import com.rrrcamera.app.data.datasource.MediaPublisher
 import com.rrrcamera.app.data.model.MediaItem
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +27,28 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
     // prefix is what distinguishes this app's own shots, not a dedicated
     // folder. See MediaPublisher for how each API level keeps an incomplete
     // photo out of the gallery.
-    override suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri =
-        writePendingPhoto(displayName) { stream ->
+    override suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int, exifSource: ByteArray?): Uri {
+        val uri = writePendingPhoto(displayName) { stream ->
             check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)) { "JPEG encode failed" }
         }
+        // The pixels were already turned upright, so the camera's tags are
+        // kept but orientation is "normal".
+        if (exifSource != null) {
+            val tags = ExifCopy.read(ExifInterface(ByteArrayInputStream(exifSource)))
+            withContext(Dispatchers.IO) { writeExif(uri, tags, ExifInterface.ORIENTATION_NORMAL) }
+        }
+        return uri
+    }
+
+    private fun writeExif(uri: Uri, tags: Map<String, String>, orientation: Int) {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            ExifCopy.write(ExifInterface(requireNotNull(uri.path)), tags, orientation)
+            return
+        }
+        context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+            ExifCopy.write(ExifInterface(pfd.fileDescriptor), tags, orientation)
+        }
+    }
 
     // The camera's own bytes, untouched: no decode/re-encode generation loss,
     // and the HAL's EXIF (exposure, ISO, lens, orientation tag) and colour
@@ -145,19 +165,16 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
 
     // "wt" = write + truncate — without truncating, some providers append
     // instead of replacing the original CameraX-saved JPEG bytes.
-    // Bitmap.compress writes no EXIF data at all, so the orientation tag has
-    // to be reapplied afterward or every filtered photo saves rotated wrong.
+    // Bitmap.compress writes no EXIF data at all, so the file's tags are
+    // read before the overwrite and written back after it, with
+    // [exifOrientation] — otherwise every processed photo lost the camera's
+    // EXIF and saved rotated wrong.
     override suspend fun overwritePhoto(uri: Uri, bitmap: Bitmap, exifOrientation: Int, jpegQuality: Int): Unit = withContext(Dispatchers.IO) {
+        val tags = context.contentResolver.openInputStream(uri)?.use { ExifCopy.read(ExifInterface(it)) }.orEmpty()
         val stream = context.contentResolver.openOutputStream(uri, "wt")
             ?: error("Could not open output stream for $uri")
         stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it) }
-        if (exifOrientation != ExifInterface.ORIENTATION_NORMAL) {
-            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                val exif = ExifInterface(pfd.fileDescriptor)
-                exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation.toString())
-                exif.saveAttributes()
-            }
-        }
+        writeExif(uri, tags, exifOrientation)
         // Both writes above go through a raw stream/file descriptor rather
         // than a ContentResolver update, so MediaStore never learns the file
         // changed — it keeps serving whatever thumbnail/metadata it cached

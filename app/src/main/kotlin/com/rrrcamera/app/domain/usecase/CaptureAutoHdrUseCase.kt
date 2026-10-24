@@ -48,7 +48,7 @@ class CaptureAutoHdrUseCase(
         if (!looksHdr) return@runCatching galleryRepository.publishOrDiscard(pending)
 
         galleryRepository.discard(pending)
-        captureHdrUseCase().getOrThrow()
+        captureHdrUseCase(filter).getOrThrow()
     }
 
     // inSampleSize decode: a 160 px proxy never needed the full 16 MP frame (~64 MB).

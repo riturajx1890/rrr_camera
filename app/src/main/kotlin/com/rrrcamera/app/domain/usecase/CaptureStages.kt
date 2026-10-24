@@ -1,9 +1,13 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import com.rrrcamera.app.camera.FilterRenderer
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.GalleryRepository
+import com.rrrcamera.app.profiles.BaseFilter
+import com.rrrcamera.app.profiles.main.MainProfile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -48,3 +52,21 @@ internal suspend fun <T> stageOrNull(name: String, block: suspend () -> T): T? =
         Log.w(TAG, "$name failed, skipped: $e")
         null
     }
+
+/** True when [this] filter changes pixels. Main is the camera's own rendering (owner decision 2026-10-24). */
+internal fun BaseFilter?.isLook(): Boolean = this != null && id != MainProfile.id
+
+/**
+ * Applies the chosen filter as the last stage of every mode — Photo, HDR,
+ * Night, Portrait — so the look the user picked is the look they get.
+ * Returns the bitmap to save: [photo] itself when there's no look or the
+ * filter fails (the stage fallback rule), otherwise a new bitmap, and
+ * [photo] is recycled.
+ */
+internal suspend fun applyLook(photo: Bitmap, filter: BaseFilter?): Bitmap {
+    if (!filter.isLook()) return photo
+    val look = filter!!
+    val filtered = stageOrNull("filter ${look.id}") { FilterRenderer.render(photo, look.profile) } ?: return photo
+    if (filtered !== photo) photo.recycle()
+    return filtered
+}

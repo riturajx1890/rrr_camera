@@ -55,25 +55,18 @@ object NightMerge {
      * cleared, so the frames can be collected before the output bitmap is
      * allocated.
      */
-    suspend fun merge(framePixels: MutableList<IntArray>, width: Int, height: Int): Bitmap = withContext(Dispatchers.Default) {
+    suspend fun merge(framePixels: MutableList<IntArray>, width: Int, height: Int, space: PixelSpace): Bitmap = withContext(Dispatchers.Default) {
         require(framePixels.size >= 2) { "Night merge needs at least 2 frames, got ${framePixels.size}" }
         require(framePixels.all { it.size == width * height }) { "All night-merge frames must share the same dimensions" }
 
         val merged = mergePixels(framePixels, width, height)
         framePixels.clear()
 
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        output.setPixels(merged, 0, width, 0, 0, width, height)
-        output
+        createArgbBitmap(merged, width, height, space)
     }
 
-    /** Copies [frame]'s pixels out and recycles it. */
-    fun pixelsOf(frame: Bitmap): IntArray {
-        val pixels = IntArray(frame.width * frame.height)
-        frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
-        frame.recycle()
-        return pixels
-    }
+    /** Copies [frame]'s pixels out, in its own colour space (PixelIo), and recycles it. */
+    fun pixelsOf(frame: Bitmap): IntArray = frame.readArgb().also { frame.recycle() }
 
     /**
      * Pure pixel-array version of [merge] — no Bitmap/Android framework

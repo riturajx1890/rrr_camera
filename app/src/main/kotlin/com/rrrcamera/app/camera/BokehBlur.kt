@@ -30,14 +30,11 @@ object BokehBlur {
     fun apply(photo: Bitmap, blurAmount: FloatArray, maskWidth: Int, maskHeight: Int): Bitmap {
         val width = photo.width
         val height = photo.height
-        val original = IntArray(width * height)
-        photo.getPixels(original, 0, width, 0, 0, width, height)
+        val original = photo.readArgb() // the photo's own colour space (PixelIo)
 
         val output = applyPixels(original, width, height, blurAmount, maskWidth, maskHeight)
 
-        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        result.setPixels(output, 0, width, 0, 0, width, height)
-        return result
+        return createArgbBitmap(output, width, height, photo.pixelSpace())
     }
 
     /**

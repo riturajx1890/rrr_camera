@@ -1,11 +1,13 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.graphics.Bitmap
 import android.net.Uri
 import com.rrrcamera.app.camera.HdrMerge
 import com.rrrcamera.app.camera.hdrBracketSteps
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
+import com.rrrcamera.app.profiles.BaseFilter
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -46,7 +48,7 @@ class CaptureHdrUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository
 ) {
-    suspend operator fun invoke(): Result<MediaItem.Photo> = runCatching {
+    suspend operator fun invoke(filter: BaseFilter? = null): Result<MediaItem.Photo> = runCatching {
         val config = cameraRepository.config.value
         val base = config.exposureCompensation
         val (under, over) = hdrBracketSteps(base, config.exposureStep, config.exposureMin, config.exposureMax, BRACKET_EV)
@@ -57,6 +59,7 @@ class CaptureHdrUseCase(
             if (under == base && over == base) {
                 // The EV range leaves no room for a bracket: a plain shot.
                 val normalUri = captureAt(base, "RRR_HDR_${System.currentTimeMillis()}").also { captured += it }
+                applyLookToSaved(normalUri, null, filter, config.jpegQuality)
                 kept = normalUri
                 return@runCatching galleryRepository.publishOrDiscard(normalUri)
             }
@@ -77,10 +80,9 @@ class CaptureHdrUseCase(
                     frames.forEach { it.recycle() }
                 }
             }
-            if (fused != null) {
-                galleryRepository.overwritePhoto(normalUri, fused, exifOrientation, config.jpegQuality)
-                fused.recycle()
-            }
+            // Not fused (brackets didn't line up, or the stage failed): the
+            // normal frame is kept, still with the chosen look.
+            applyLookToSaved(normalUri, fused, filter, config.jpegQuality, exifOrientation)
             kept = normalUri
             galleryRepository.publishOrDiscard(normalUri)
         } finally {
@@ -89,6 +91,20 @@ class CaptureHdrUseCase(
                 captured.filter { it != kept }.forEach { galleryRepository.discard(it) }
             }
         }
+    }
+
+    /**
+     * Writes [processed] (or, when there's none, the saved frame itself if a
+     * look is chosen) back to [uri] with [filter] applied. Nothing to do for
+     * an unprocessed shot with no look.
+     */
+    private suspend fun applyLookToSaved(uri: Uri, processed: Bitmap?, filter: BaseFilter?, jpegQuality: Int, orientation: Int? = null) {
+        val source = processed ?: if (filter.isLook()) stageOrNull("decode") { galleryRepository.readPhotoBitmap(uri) } else null
+        source ?: return
+        val exifOrientation = orientation ?: galleryRepository.readExifOrientation(uri)
+        val finalPhoto = applyLook(source, filter)
+        galleryRepository.overwritePhoto(uri, finalPhoto, exifOrientation, jpegQuality)
+        finalPhoto.recycle()
     }
 
     private suspend fun captureAt(exposureSteps: Int, displayName: String): Uri {

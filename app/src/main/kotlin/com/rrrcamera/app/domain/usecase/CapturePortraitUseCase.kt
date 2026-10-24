@@ -8,6 +8,7 @@ import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.DepthEstimator
 import com.rrrcamera.app.ml.SegmentationEngine
+import com.rrrcamera.app.profiles.BaseFilter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,7 +38,7 @@ class CapturePortraitUseCase(
      * blur computeBlurAmount produces and 0 is no blur at all — see
      * PortraitBokehSlider for the f-stop framing on top of this.
      */
-    suspend operator fun invoke(bokehIntensity: Float = 1f): Result<PortraitCaptureResult> = runCatching {
+    suspend operator fun invoke(bokehIntensity: Float = 1f, filter: BaseFilter? = null): Result<PortraitCaptureResult> = runCatching {
         val displayName = "RRR_PORTRAIT_${System.currentTimeMillis()}"
         val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
         try {
@@ -52,13 +53,16 @@ class CapturePortraitUseCase(
                 process(original, mask, depth, bokehIntensity) to depth
             }
             var depthPreview: Bitmap? = null
-            if (result != null) {
-                val (blurred, depth) = result
-                galleryRepository.overwritePhoto(uri, blurred, exifOrientation, cameraRepository.config.value.jpegQuality)
-                blurred.recycle()
-                depthPreview = depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE)
+            // The chosen look goes on last, over the blur — or over the plain
+            // photo when the portrait stage failed.
+            val processed = result?.first ?: original.takeIf { filter.isLook() }
+            if (processed != null) {
+                val finalPhoto = applyLook(processed, filter)
+                galleryRepository.overwritePhoto(uri, finalPhoto, exifOrientation, cameraRepository.config.value.jpegQuality)
+                if (finalPhoto !== original) finalPhoto.recycle()
             }
-            original.recycle()
+            result?.let { (_, depth) -> depthPreview = depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE) }
+            if (!original.isRecycled) original.recycle()
             PortraitCaptureResult(galleryRepository.publishOrDiscard(uri), depthPreview)
         } catch (e: Throwable) {
             galleryRepository.discard(uri)

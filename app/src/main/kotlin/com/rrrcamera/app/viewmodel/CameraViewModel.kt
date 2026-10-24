@@ -189,18 +189,12 @@ class CameraViewModel(
         val hdrMode = settings.value.hdrMode
         Log.d(TAG, "capturePhoto: starting, filter=${filter?.id}, hdrMode=$hdrMode, timer=${settings.value.timerSeconds}s")
         launchCapture("capturePhoto") {
-            // HDR is a 3-shot bracket + fuse (CaptureHdrUseCase) with no
-            // filter pass of its own yet — combining the two would mean
-            // running FilterRenderer on the fused result too, which isn't
-            // wired up. Keeping them mutually exclusive for this first
-            // working version rather than half-integrating that. AUTO
-            // (CaptureAutoHdrUseCase) still applies the filter on its
-            // fallback plain-shot path since that one IS capturePhotoUseCase.
+            // Every path applies the filter as its last stage (applyLook), HDR included.
             // HDR brackets via exposure compensation, which a locked AE ignores (all frames would come out identical).
             if (hdrMode != HdrMode.OFF) releaseLockForExposureChange()
             val result = when (hdrMode) {
                 HdrMode.OFF -> capturePhotoUseCase(filter)
-                HdrMode.ON -> captureHdrUseCase()
+                HdrMode.ON -> captureHdrUseCase(filter)
                 HdrMode.AUTO -> captureAutoHdrUseCase(filter)
             }
             val photo = result.getOrThrow()
@@ -211,17 +205,15 @@ class CameraViewModel(
     }
 
     /**
-     * Separate from capturePhoto(filter) rather than folded into it as
-     * another branch — Portrait's own parameter (bokeh intensity) doesn't
-     * apply to Photo/HDR, and Portrait doesn't run through FilterRenderer
-     * at all (segmentation + depth + blur is its own pipeline — see
-     * CapturePortraitUseCase), so there's nothing shared to unify.
+     * Separate from capturePhoto(filter) — Portrait's own parameter (bokeh
+     * intensity) doesn't apply to Photo/HDR. The filter is applied over the
+     * blur as the last stage (see CapturePortraitUseCase).
      */
-    fun capturePortraitPhoto() {
+    fun capturePortraitPhoto(filter: BaseFilter?) {
         val intensity = _bokehIntensity.value
-        Log.d(TAG, "capturePortraitPhoto: starting, bokehIntensity=$intensity, timer=${settings.value.timerSeconds}s")
+        Log.d(TAG, "capturePortraitPhoto: starting, bokehIntensity=$intensity, filter=${filter?.id}, timer=${settings.value.timerSeconds}s")
         launchCapture("capturePortraitPhoto") {
-            val result = capturePortraitUseCase(intensity).getOrThrow()
+            val result = capturePortraitUseCase(intensity, filter).getOrThrow()
             Log.i(TAG, "capturePortraitPhoto: success, uri=${result.photo.uri}")
             _lastCapturedPhoto.value = result.photo
             _lastPortraitDepthPreview.value = result.depthPreview
@@ -230,11 +222,11 @@ class CameraViewModel(
     }
 
     /** Separate from capturePhoto for the same reason as Portrait — Night's own parameter (frame count) doesn't apply anywhere else. */
-    fun captureNightPhoto() {
+    fun captureNightPhoto(filter: BaseFilter?) {
         val frameCount = _nightFrameCount.value
-        Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, timer=${settings.value.timerSeconds}s")
+        Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, filter=${filter?.id}, timer=${settings.value.timerSeconds}s")
         launchCapture("captureNightPhoto") {
-            val photo = captureNightUseCase(frameCount).getOrThrow()
+            val photo = captureNightUseCase(frameCount, filter).getOrThrow()
             Log.i(TAG, "captureNightPhoto: success, uri=${photo.uri}")
             _lastCapturedPhoto.value = photo
             detectSceneAfterCapture(photo.uri)

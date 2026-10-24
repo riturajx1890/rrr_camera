@@ -35,14 +35,10 @@ object FilterRenderer {
     suspend fun render(input: Bitmap, profile: FilterProfile): Bitmap = withContext(Dispatchers.Default) {
         val width = input.width
         val height = input.height
-        val pixels = IntArray(width * height)
-        input.getPixels(pixels, 0, width, 0, 0, width, height)
-
+        // In the photo's own colour space, not squeezed through sRGB (see PixelIo).
+        val pixels = input.readArgb()
         applyProfile(pixels, width, height, profile)
-
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        output.setPixels(pixels, 0, width, 0, 0, width, height)
-        output
+        createArgbBitmap(pixels, width, height, input.pixelSpace())
     }
 
     /**

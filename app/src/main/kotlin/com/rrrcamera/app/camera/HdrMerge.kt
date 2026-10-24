@@ -86,11 +86,10 @@ object HdrMerge {
             }
         }
 
+        // Fused in the photos' own colour space and written back in it (PixelIo).
+        val space = frames[frames.size / 2].pixelSpace()
         val framePixels = frames.map { frame ->
-            val pixels = IntArray(width * height)
-            frame.getPixels(pixels, 0, width, 0, 0, width, height)
-            frame.recycle()
-            pixels
+            frame.readArgb().also { frame.recycle() }
         }
 
         if (!alignToMiddle(framePixels, width, height)) {
@@ -98,11 +97,7 @@ object HdrMerge {
             return@withContext null
         }
 
-        val outPixels = fusePixels(framePixels, width, height)
-
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        output.setPixels(outPixels, 0, width, 0, 0, width, height)
-        output
+        createArgbBitmap(fusePixels(framePixels, width, height), width, height, space)
     }
 
     /**

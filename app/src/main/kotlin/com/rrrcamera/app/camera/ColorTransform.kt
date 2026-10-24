@@ -2,9 +2,9 @@ package com.rrrcamera.app.camera
 
 import com.rrrcamera.app.core.tuning.FilterProfile
 
-private const val LUMA_R = 0.2126f
-private const val LUMA_G = 0.7152f
-private const val LUMA_B = 0.0722f
+internal const val LUMA_R = 0.2126f
+internal const val LUMA_G = 0.7152f
+internal const val LUMA_B = 0.0722f
 
 /** Output equals input at all 5 control points — a no-op tone curve. */
 val IDENTITY_TONE_CURVE: FloatArray = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)

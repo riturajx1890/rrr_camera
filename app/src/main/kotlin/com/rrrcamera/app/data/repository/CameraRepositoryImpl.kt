@@ -175,7 +175,7 @@ class CameraRepositoryImpl(
         val bitmap = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
             ?: error("Could not decode captured JPEG")
         try {
-            galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality)
+            galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality, exifSource = jpeg)
         } finally {
             bitmap.recycle()
         }

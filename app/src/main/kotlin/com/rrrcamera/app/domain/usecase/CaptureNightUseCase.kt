@@ -1,13 +1,16 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import com.rrrcamera.app.camera.NightMerge
+import com.rrrcamera.app.camera.pixelSpace
 import com.rrrcamera.app.camera.nightFramesThatFit
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.NightDenoiser
+import com.rrrcamera.app.profiles.BaseFilter
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -44,7 +47,7 @@ class CaptureNightUseCase(
     private val nightDenoiser: NightDenoiser?,
     private val maxFrames: Int
 ) {
-    suspend operator fun invoke(frameCount: Int): Result<MediaItem.Photo> = runCatching {
+    suspend operator fun invoke(frameCount: Int, filter: BaseFilter? = null): Result<MediaItem.Photo> = runCatching {
         val count = frameCount.coerceAtMost(maxFrames)
         require(count >= 2) { "Night capture needs at least 2 frames, got $count" }
 
@@ -64,6 +67,7 @@ class CaptureNightUseCase(
                 val first = galleryRepository.readPhotoBitmap(reference)
                 val width = first.width
                 val height = first.height
+                val space = first.pixelSpace()
                 val framePixels = mutableListOf(NightMerge.pixelsOf(first))
                 val fit = nightFramesThatFit(captured.size, width * height * 4L, availableHeapBytes())
                 if (fit < captured.size) Log.w(TAG, "night merge: heap fits $fit of ${captured.size} frames")
@@ -71,14 +75,18 @@ class CaptureNightUseCase(
                 captured.subList(1, fit).forEach { uri ->
                     framePixels += NightMerge.pixelsOf(galleryRepository.readPhotoBitmap(uri))
                 }
-                NightMerge.merge(framePixels, width, height)
+                NightMerge.merge(framePixels, width, height, space)
             }
-            if (merged != null) {
-                val denoised = nightDenoiser?.let { denoiser -> stageOrNull("night denoise") { denoiser.denoise(merged) } }
-                val finalPhoto = denoised ?: merged
+            var processed: Bitmap? = merged?.let { m ->
+                val denoised = nightDenoiser?.let { denoiser -> stageOrNull("night denoise") { denoiser.denoise(m) } }
+                if (denoised != null && denoised !== m) m.recycle()
+                denoised ?: m
+            }
+            // A failed merge still gets the chosen look on the reference frame.
+            if (processed == null && filter.isLook()) processed = stageOrNull("decode reference") { galleryRepository.readPhotoBitmap(reference) }
+            processed?.let { applyLook(it, filter) }?.let { finalPhoto ->
                 galleryRepository.overwritePhoto(reference, finalPhoto, exifOrientation, cameraRepository.config.value.jpegQuality)
                 finalPhoto.recycle()
-                merged.recycle()
             }
             kept = reference
             galleryRepository.publishOrDiscard(reference)
