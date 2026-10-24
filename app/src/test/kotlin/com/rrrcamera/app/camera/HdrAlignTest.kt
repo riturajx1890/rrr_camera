@@ -10,12 +10,13 @@ class HdrAlignTest {
     private val width = 320
     private val height = 320
 
-    // Blocky texture (8×8 cells, like real edges at proxy scale), so the
+    // Blocky texture (32×32 cells: real objects span several proxy pixels at
+    // ⅛ scale, so a shift by one proxy pixel barely changes the map), so the
     // median threshold bitmap has structure to lock onto.
     private val scene: IntArray = run {
         val random = kotlin.random.Random(11)
-        val cells = IntArray((width / 8) * (height / 8)) { random.nextInt(30, 226) }
-        IntArray(width * height) { i -> cells[((i / width) / 8) * (width / 8) + (i % width) / 8] }
+        val cells = IntArray((width / 32) * (height / 32)) { random.nextInt(30, 226) }
+        IntArray(width * height) { i -> cells[((i / width) / 32) * (width / 32) + (i % width) / 32] }
     }
 
     /** The scene at an exposure [gain], moved so content at (x, y) shows at (x + shiftX, y + shiftY). */
@@ -50,6 +51,22 @@ class HdrAlignTest {
         // Away from the clamped borders the shifted bracket's structure matches the reference's.
         val i = 160 * width + 160
         assertEquals(((normal[i] and 0xFF) * 2).coerceAtMost(255), over[i] and 0xFF)
+    }
+
+    /** Found on device: a near-black scene (pure sensor noise) was rejected as "motion" every time. */
+    @Test
+    fun `a scene with no structure is fused as shot, not rejected`() {
+        val random = kotlin.random.Random(21)
+        fun noise() = IntArray(width * height) { val v = random.nextInt(0, 24); (255 shl 24) or (v shl 16) or (v shl 8) or v }
+        val under = noise()
+        val normal = noise()
+        val over = noise()
+
+        val alignment = HdrAlign.align(normal, under, width, height)
+
+        assertEquals(0, alignment.dx)
+        assertEquals(0, alignment.dy)
+        assertTrue(HdrMerge.alignToMiddle(listOf(under, normal, over), width, height))
     }
 
     @Test
