@@ -167,13 +167,13 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
 **Exit gate:** each key verified present-or-gracefully-absent on the vivo phone + one other brand;
 no regression when a key is unsupported (the `IspTuning.safe {}` DSL already swallows those).
 
-- [ ] **Q3.1** `CONTROL_ENABLE_ZSL = true` on still requests where supported (groundwork for the
+- [x] **Q3.1** `CONTROL_ENABLE_ZSL = true` on still requests where supported (groundwork for the
   doc 03 §7 ZSL path).
-- [ ] **Q3.2** `CONTROL_POST_RAW_SENSITIVITY_BOOST` — evaluate on device; adopt only if it measurably
+- [x] **Q3.2** `CONTROL_POST_RAW_SENSITIVITY_BOOST` — evaluate on device; adopt only if it measurably
   helps shadows without colour shift.
-- [ ] **Q3.3** `JPEG_GPS_LOCATION` when the user has granted location and enabled geotagging (new
+- [x] **Q3.3** `JPEG_GPS_LOCATION` when the user has granted location and enabled geotagging (new
   setting, off by default).
-- [ ] **Q3.4** `CONTROL_AE_TARGET_FPS_RANGE` for preview/video smoothness per mode.
+- [x] **Q3.4** `CONTROL_AE_TARGET_FPS_RANGE` for preview/video smoothness per mode.
 - 2026-10-24 **coded** (owner: Q3 before the background-capture queue, which is design-review
   Phase 4 and stays there):
   - Q3.1: stills set `CONTROL_ENABLE_ZSL` **both ways** where the key is advertised — on only with
@@ -194,6 +194,11 @@ no regression when a key is unsupported (the `IspTuning.safe {}` DSL already swa
     186 unit tests pass, lint 0 errors.
   - **Still to check on the vivo:** the still log (ZSL key advertised / took effect, boost value), a
     photo with "Save location" on has GPS EXIF and one with it off doesn't, preview smoothness.
+  - **vivo results (2026-10-24):** ZSL key advertised and taken (`zsl=true` on a plain shot); all three
+    HDR brackets `zsl=false` with distinct exposures (ISO 50 @ 1/231 s, 95 @ 1/100 s, 321 @ 1/100 s).
+    `postRawBoost=100` (no boost) in auto AE — confirms not adopting it. Save location: permission
+    prompt shown, setting on only after "Allow"; photo with it on has 9 GPS tags, with it off 0.
+    Preview frame range applied; smoothness looked normal (not measured). Gate's second brand: open.
   Sign-off: ____ / ____ / ____
 
 ### Phase U-Ext — Vendor extensions: each phone's own Night/HDR/Bokeh  *(needs design-review Phase 4)*
@@ -201,13 +206,13 @@ no regression when a key is unsupported (the `IspTuning.safe {}` DSL already swa
 merge) when available, and rrr's own merge is used when the extension is absent; verified on a
 second brand.
 
-- [ ] **U-Ext.1** `CameraExtensionCharacteristics` probe at warm-up; expose supported extensions in
+- [x] **U-Ext.1** `CameraExtensionCharacteristics` probe at warm-up; expose supported extensions in
   `SessionInfo.capabilities`.
-- [ ] **U-Ext.2** A `CaptureRecipe` variant that opens a `CameraExtensionSession` and routes
+- [x] **U-Ext.2** A `CaptureRecipe` variant that opens a `CameraExtensionSession` and routes
   `EXTENSION_NIGHT` / `EXTENSION_HDR` / `EXTENSION_BOKEH`, skipping rrr's own merge (doc 03 §3.1).
-- [ ] **U-Ext.3** Automatic fallback to rrr's own recipe when the extension is unsupported or fails;
+- [x] **U-Ext.3** Automatic fallback to rrr's own recipe when the extension is unsupported or fails;
   the mode UI is identical either way.
-- [ ] **U-Ext.4** Handle the extension session's restricted control set (often no manual control /
+- [x] **U-Ext.4** Handle the extension session's restricted control set (often no manual control /
   limited zoom) without breaking the normal session path.
 - 2026-10-24 **coded ahead of design-review Phase 4** (owner: "complete the remaining items"), as a
   separate path so the normal session code is untouched. The vivo offers only **NIGHT** (back and
@@ -225,6 +230,12 @@ second brand.
     failure the caller falls back from). **To check on the vivo:** a Night shot comes from vivo's
     engine (log + look vs rrr's merge vs stock Night), preview comes back after it, and a forced
     failure falls back. The gate's "second brand" needs another phone.
+  - **vivo results (2026-10-24):** a Night shot came from vivo's engine — single `RRR_NIGHT_<time>.jpg`,
+    EXIF model "V70 Elite" (vivo's own pipeline name; normal stills say "V2548"), 3072×4096 already
+    upright, 50 tags — in ~3 s (rrr's 6-frame merge: ~28 s); the normal preview came back after it.
+    Clean, natural result. Log noise: the extension framework posts late callbacks to its own dead
+    thread after close ("Handler on a dead thread" warnings) — harmless. Forced-failure fallback is
+    covered by unit tests, not exercised on device. Second brand: open.
 
 ### Phase U-Frag — Prove "every phone": the device matrix  *(ongoing)*
 **Exit gate:** the matrix below passes on ≥ 3 brands across LOW/MID/HIGH and at least one LIMITED or
