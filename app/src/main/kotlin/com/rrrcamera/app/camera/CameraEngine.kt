@@ -12,12 +12,15 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraExtensionSession
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ExtensionSessionConfiguration
 import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.OutputConfiguration
 import android.location.Location
 import android.media.ImageReader
 import android.os.Build
@@ -31,6 +34,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import java.io.ByteArrayInputStream
+import java.util.concurrent.Executor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.android.asCoroutineDispatcher
@@ -58,6 +62,8 @@ private const val OPEN_TIMEOUT_MS = 8_000L
 // in the dark take ~1-2 s on some phones. Before this there was no timeout,
 // and a frame that never arrived left the shutter dead until restart.
 private const val STILL_CAPTURE_TIMEOUT_MS = 4_000L
+// A vendor Night extension merges several frames inside the HAL — seconds, not one frame.
+private const val EXTENSION_CAPTURE_TIMEOUT_MS = 15_000L
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -122,6 +128,9 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     private var frameMatcher = FrameMatcher()
     private var previewRequestBuilder: CaptureRequest.Builder? = null
     private var previewSurface: Surface? = null
+    // The texture behind previewSurface: an extension session needs its own
+    // supported preview size for a moment (captureExtensionStill).
+    private var previewTexture: SurfaceTexture? = null
 
     private var characteristics: CameraCharacteristics? = null
     private var sensorArraySize: Rect = Rect(0, 0, 4000, 3000)
@@ -291,6 +300,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             }, cameraHandler)
 
             surfaceTexture.setDefaultBufferSize(chosenPreviewWidth, chosenPreviewHeight)
+            previewTexture = surfaceTexture
             val surface = Surface(surfaceTexture).also { previewSurface = it }
 
             Log.d(
@@ -1027,6 +1037,100 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         // which releases it after this close (see CameraViewModel.releaseSurface).
         previewSurface?.release()
         previewSurface = null
+        previewTexture = null
+    }
+
+    // ── Vendor extension stills (image-quality plan U-Ext) ─────────────────
+
+    /**
+     * One still processed by the phone maker's own engine for [extension]
+     * (e.g. EXTENSION_NIGHT) through a CameraExtensionSession, then back to
+     * the normal session in [mode]. The device stays open; the regular
+     * session is paused only for this shot, under the lifecycle lock so
+     * nothing else touches the camera meanwhile. Only the keys every
+     * extension supports are set (JPEG orientation and quality) — extension
+     * sessions often accept little else (U-Ext.4). Throws if anything fails;
+     * the caller falls back to rrr's own processing (U-Ext.3).
+     */
+    override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray = lifecycleMutex.withLock {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Camera extensions need Android 12" }
+        withContext(cameraDispatcher) {
+            val device = cameraDevice ?: error("Camera not open")
+            val surface = previewSurface ?: error("No preview surface")
+            val texture = previewTexture ?: error("No preview texture")
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val extensionInfo = manager.getCameraExtensionCharacteristics(device.id)
+            check(extension in extensionInfo.supportedExtensions) { "Extension $extension not supported on camera ${device.id}" }
+
+            val jpegSize = extensionInfo.getExtensionSupportedSizes(extension, ImageFormat.JPEG)
+                .filter { it.width.toLong() * it.height <= MAX_JPEG_PIXELS }
+                .maxByOrNull { it.width.toLong() * it.height } ?: error("No JPEG size for extension $extension")
+            val previewSizes = extensionInfo.getExtensionSupportedSizes(extension, SurfaceTexture::class.java)
+            val previewSize = choosePreviewSize(previewSizes.map { PixelSize(it.width, it.height) }, PHOTO_PREVIEW_RATIO)
+                ?: error("No preview size for extension $extension")
+
+            val executor = Executor { cameraHandler.post(it) }
+            val reader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
+            var session: CameraExtensionSession? = null
+            runCatching { captureSession?.close() }
+            captureSession = null
+            texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+            try {
+                withTimeoutOrNull(EXTENSION_CAPTURE_TIMEOUT_MS) {
+                    suspendCancellableCoroutine<ByteArray> { continuation ->
+                        reader.setOnImageAvailableListener({ r ->
+                            val image = runCatching { r.acquireNextImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                            try {
+                                val buffer = image.planes[0].buffer
+                                val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                if (continuation.isActive) continuation.resumeWith(Result.success(bytes))
+                            } finally {
+                                image.close()
+                            }
+                        }, cameraHandler)
+
+                        val outputs = listOf(
+                            OutputConfiguration(surface),
+                            OutputConfiguration(reader.surface)
+                        )
+                        val fail = { e: Throwable -> if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }
+                        val config = ExtensionSessionConfiguration(
+                            extension, outputs, executor,
+                            object : CameraExtensionSession.StateCallback() {
+                                override fun onConfigured(s: CameraExtensionSession) {
+                                    session = s
+                                    runCatching {
+                                        val preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                                        s.setRepeatingRequest(preview.build(), executor, object : CameraExtensionSession.ExtensionCaptureCallback() {})
+                                        val still = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                            addTarget(reader.surface)
+                                            set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+                                            set(CaptureRequest.JPEG_QUALITY, jpegQuality.toByte())
+                                        }
+                                        s.capture(still.build(), executor, object : CameraExtensionSession.ExtensionCaptureCallback() {
+                                            override fun onCaptureFailed(session: CameraExtensionSession, request: CaptureRequest) {
+                                                fail(IllegalStateException("Extension capture failed"))
+                                            }
+                                        })
+                                    }.onFailure(fail)
+                                }
+
+                                override fun onConfigureFailed(s: CameraExtensionSession) {
+                                    fail(IllegalStateException("Extension session configuration failed"))
+                                }
+                            }
+                        )
+                        runCatching { device.createExtensionSession(config) }.onFailure(fail)
+                    }
+                } ?: error("Extension capture timed out after $EXTENSION_CAPTURE_TIMEOUT_MS ms")
+            } finally {
+                runCatching { session?.close() }
+                runCatching { reader.close() }
+                texture.setDefaultBufferSize(chosenPreviewWidth, chosenPreviewHeight)
+                runCatching { restorePreviewSession(mode, videoFps = 30, stabilizationEnabled = false) }
+                    .onFailure { Log.e(TAG, "restore preview after extension capture: ${it.message}") }
+            }
+        }
     }
 }
 

@@ -71,6 +71,13 @@ class FakeCameraDevice : CameraDevicePort {
         return stillBytes
     }
 
+    var extensionFails = false
+    override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray {
+        calls += "extension($extension)"
+        if (extensionFails) error("extension failed")
+        return stillBytes
+    }
+
     private val _isRecording = MutableStateFlow(false)
     override val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
     private val _recordingResults = MutableStateFlow<RecordingEvent?>(null)

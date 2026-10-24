@@ -16,6 +16,10 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "CaptureNight"
 
+// DeviceCameraCache's name for it, and Camera2's CameraExtensionCharacteristics.EXTENSION_NIGHT.
+private const val NIGHT_EXTENSION = "NIGHT"
+private const val EXTENSION_NIGHT = 4
+
 /**
  * Classical multi-frame night capture: [frameCount] sequential captures at
  * the SAME exposure (no bracketing, unlike HDR — see CaptureHdrUseCase),
@@ -48,6 +52,17 @@ class CaptureNightUseCase(
     private val maxFrames: Int
 ) {
     suspend operator fun invoke(frameCount: Int, filter: BaseFilter? = null): Result<MediaItem.Photo> = runCatching {
+        // The phone maker's own Night engine when this camera offers it
+        // (image-quality plan U-Ext.2): one capture, merged inside the HAL.
+        // Any failure falls back to rrr's burst merge below (U-Ext.3) — the
+        // Night screen is the same either way.
+        if (NIGHT_EXTENSION in cameraRepository.config.value.extensions) {
+            val look: (suspend (Bitmap) -> Bitmap)? = if (filter.isLook()) { photo -> applyLook(photo, filter) } else null
+            cameraRepository.capturePendingExtensionPhoto("RRR_NIGHT_${System.currentTimeMillis()}", EXTENSION_NIGHT, look)
+                .onSuccess { uri -> return@runCatching galleryRepository.publishOrDiscard(uri) }
+                .onFailure { Log.w(TAG, "vendor Night extension failed, using rrr's merge: ${it.message}") }
+        }
+
         val count = frameCount.coerceAtMost(maxFrames)
         require(count >= 2) { "Night capture needs at least 2 frames, got $count" }
 

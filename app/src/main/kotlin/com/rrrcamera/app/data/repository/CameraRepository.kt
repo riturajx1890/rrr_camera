@@ -46,6 +46,13 @@ interface CameraRepository {
      */
     suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri>
 
+    /**
+     * A pending photo from the phone maker.s own engine for a Camera2
+     * extension (image-quality plan U-Ext). Fails when the extension is
+     * unsupported or errors — the caller falls back to rrr.s processing.
+     */
+    suspend fun capturePendingExtensionPhoto(displayName: String, extension: Int, transform: (suspend (Bitmap) -> Bitmap)? = null): Result<Uri>
+
     /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off [isRecording] instead. */
     suspend fun startVideoRecording(): Result<Unit>
     suspend fun stopVideoRecording(): Result<RecordingResult>

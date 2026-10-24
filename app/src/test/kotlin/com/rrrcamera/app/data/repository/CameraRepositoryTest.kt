@@ -62,6 +62,29 @@ class CameraRepositoryTest {
     private val fix = Location("test") // inert stub on the JVM; only its presence matters
 
     @Test
+    fun `the open camera's vendor extensions reach the screens`() = runTest {
+        val repo = CameraRepositoryImpl(
+            camera, unusedGallery(), settings, backgroundScope,
+            backLenses = { lenses }, frontCameraId = { "1" }, lensesReady = lensesReady,
+            extensionsFor = { id -> if (id == "0") listOf("NIGHT") else emptyList() }
+        )
+        repo.bindPreview(texture, 1080, 1440)
+        assertEquals(listOf("NIGHT"), repo.config.value.extensions)
+    }
+
+    @Test
+    fun `a failed vendor extension capture is a failure the caller can fall back from`() = runTest {
+        val repo = repository()
+        repo.bindPreview(texture, 1080, 1440)
+        camera.extensionFails = true
+
+        val result = repo.capturePendingExtensionPhoto("night", extension = 4)
+
+        assertTrue(result.isFailure)
+        assertTrue("extension(4)" in camera.calls)
+    }
+
+    @Test
     fun `photos carry GPS only when Save location is on`() = runTest {
         val repo = repository()
         repo.bindPreview(texture, 1080, 1440)

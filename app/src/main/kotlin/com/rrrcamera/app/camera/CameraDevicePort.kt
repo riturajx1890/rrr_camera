@@ -37,6 +37,13 @@ interface CameraDevicePort {
     /** One still from the open session, as the HAL's JPEG bytes. */
     suspend fun captureStill(): ByteArray
 
+    /**
+     * One still processed by the phone maker.s own engine for a Camera2
+     * extension (e.g. EXTENSION_NIGHT), then back to the normal session in
+     * [mode]. Throws when unsupported or failed — the caller falls back.
+     */
+    suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray
+
     suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean)
     suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult
 

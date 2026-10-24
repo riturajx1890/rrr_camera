@@ -52,7 +52,8 @@ class CameraRepositoryImpl(
     lensesReady: StateFlow<Boolean> = DeviceCameraCache.warmed,
     // "Save location" (Q3.3): the newest recent fix, and a background refresh.
     private val location: () -> Location? = { null },
-    private val refreshLocation: () -> Unit = {}
+    private val refreshLocation: () -> Unit = {},
+    private val extensionsFor: (String) -> List<String> = { DeviceCameraCache.cameraExtensions[it].orEmpty() }
 ) : CameraRepository {
 
     private val intent = MutableStateFlow(CameraIntent())
@@ -163,7 +164,8 @@ class CameraRepositoryImpl(
             exposureStep = info.exposureStep,
             zoomMinRatio = zoomMin,
             zoomMaxRatio = zoomMax,
-            availableZoomRatios = availableRatios
+            availableZoomRatios = availableRatios,
+            extensions = extensionsFor(cameraId)
         )
         updateIntent { it.copy(zoomRatio = clampedZoom) }
     }
@@ -185,12 +187,23 @@ class CameraRepositoryImpl(
     }
 
     override suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
-        val jpeg = captureStillTagged()
+        savePending(displayName, captureStillTagged(), transform)
+    }
+
+    // The vendor engine already did its processing: with no transform its
+    // JPEG is saved as it is (its EXIF too). Extension sessions don't take
+    // a GPS key, so "Save location" doesn't tag these.
+    override suspend fun capturePendingExtensionPhoto(displayName: String, extension: Int, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
+        val jpeg = cameraEngine.captureExtensionStill(extension, intent.value.mode)
+        if (transform == null) galleryRepository.createPendingPhotoFromJpeg(displayName, jpeg) else savePending(displayName, jpeg, transform)
+    }
+
+    private suspend fun savePending(displayName: String, jpeg: ByteArray, transform: (suspend (Bitmap) -> Bitmap)?): Uri {
         // Decoded here on Default, not on the camera thread (doc 03 P6).
         val decoded = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
             ?: error("Could not decode captured JPEG")
         var bitmap = decoded
-        try {
+        return try {
             if (transform != null) bitmap = transform(decoded)
             galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality, exifSource = jpeg)
         } finally {
