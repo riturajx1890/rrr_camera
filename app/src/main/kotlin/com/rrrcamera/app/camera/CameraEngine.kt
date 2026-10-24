@@ -30,6 +30,7 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
@@ -74,7 +75,9 @@ data class CameraOpenInfo(
     /** CONTROL_AE_COMPENSATION_STEP as EV per compensation index — needed to convert an EV-based UI range (e.g. -2..+3 EV) into the index units CONTROL_AE_EXPOSURE_COMPENSATION actually takes. */
     val exposureStep: Float,
     val previewWidth: Int,
-    val previewHeight: Int
+    val previewHeight: Int,
+    /** LENS_INFO_MINIMUM_FOCUS_DISTANCE > 0: the lens can be focused by distance (fixed-focus cameras can.t). */
+    val supportsManualFocus: Boolean = false
 )
 
 /** A finished recording. [seq] makes two equal results (e.g. two too-short clips) distinct for StateFlow collectors. */
@@ -280,24 +283,10 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 ?: allJpegSizes.filter { it.width.toLong() * it.height <= MAX_JPEG_PIXELS }.maxByOrNull { it.width.toLong() * it.height }
                 ?: Size(3264, 2448)
 
-            val reader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 3)
-            imageReader = reader
-            // One permanent listener per session (design doc 03 §3.2.3): every
-            // Image is closed straight away and its bytes handed to the
-            // matcher, so a late image from a timed-out shot can neither fill
-            // the reader's queue nor reach the next shot.
-            val matcher = FrameMatcher().also { frameMatcher = it }
-            reader.setOnImageAvailableListener({ r ->
-                val image = runCatching { r.acquireNextImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                try {
-                    val buffer = image.planes[0].buffer
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
-                    matcher.onImage(image.timestamp, bytes)
-                } finally {
-                    image.close()
-                }
-            }, cameraHandler)
+            val reader = createStillReader(PixelSize(jpegSize.width, jpegSize.height))
+            val fallbackSize = CaptureRules.fallbackStillSize(
+                allJpegSizes.map { PixelSize(it.width, it.height) }, PixelSize(jpegSize.width, jpegSize.height)
+            )
 
             surfaceTexture.setDefaultBufferSize(chosenPreviewWidth, chosenPreviewHeight)
             previewTexture = surfaceTexture
@@ -324,12 +313,22 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                             return
                         }
                         cameraDevice = camera
+                        val finish = { result: Result<CameraOpenInfo> ->
+                            if (continuation.isActive) continuation.resumeWith(result)
+                        }
                         beginPreviewSession(camera, surface, reader, mode, videoFps, stabilizationEnabled, myGeneration) { result ->
-                            if (continuation.isActive) {
-                                result.fold(
-                                    onSuccess = { continuation.resumeWith(Result.success(it)) },
-                                    onFailure = { continuation.resumeWith(Result.failure(it)) }
-                                )
+                            // U-Frag.2: a HAL that can't run this JPEG size next to the
+                            // preview rejects the session; retry once with a smaller still.
+                            val retrySize = fallbackSize
+                            if (result.isFailure && result.exceptionOrNull() is SessionConfigurationException &&
+                                retrySize != null && myGeneration == openGeneration.get()
+                            ) {
+                                Log.w(TAG, "session rejected with ${reader.width}x${reader.height} stills; retrying with ${retrySize.width}x${retrySize.height}")
+                                runCatching { reader.close() }
+                                val smaller = createStillReader(retrySize)
+                                beginPreviewSession(camera, surface, smaller, mode, videoFps, stabilizationEnabled, myGeneration, finish)
+                            } else {
+                                finish(result)
                             }
                         }
                     }
@@ -364,6 +363,30 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         } catch (e: Exception) {
             if (continuation.isActive) continuation.resumeWith(Result.failure(e))
         }
+    }
+
+    /**
+     * The still ImageReader with its one permanent listener (design doc 03
+     * §3.2.3): every Image is closed straight away and its bytes handed to
+     * the matcher, so a late image from a timed-out shot can neither fill the
+     * reader.s queue nor reach the next shot. Becomes the engine.s reader.
+     */
+    private fun createStillReader(size: PixelSize): ImageReader {
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 3)
+        imageReader = reader
+        val matcher = FrameMatcher().also { frameMatcher = it }
+        reader.setOnImageAvailableListener({ r ->
+            val image = runCatching { r.acquireNextImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            try {
+                val buffer = image.planes[0].buffer
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                matcher.onImage(image.timestamp, bytes)
+            } finally {
+                image.close()
+            }
+        }, cameraHandler)
+        return reader
     }
 
     private fun beginPreviewSession(
@@ -422,7 +445,8 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                                         exposureMax = range?.upper ?: 12,
                                         exposureStep = step?.toFloat()?.takeIf { it > 0f } ?: (1f / 3f),
                                         previewWidth = chosenPreviewWidth,
-                                        previewHeight = chosenPreviewHeight
+                                        previewHeight = chosenPreviewHeight,
+                                        supportsManualFocus = (characteristics?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
                                     )
                                 )
                             )
@@ -432,7 +456,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        onResult(Result.failure(IllegalStateException("Preview session configuration failed")))
+                        onResult(Result.failure(SessionConfigurationException("Preview session configuration failed")))
                     }
                 },
                 cameraHandler
@@ -463,7 +487,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (usesZoomRatio()) {
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
                 builder.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
             } else {
@@ -474,6 +498,15 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             Log.e(TAG, "setZoomRatio: ${e.message}")
         }
     }
+
+    /**
+     * CONTROL_ZOOM_RATIO only works on a camera that advertises
+     * CONTROL_ZOOM_RATIO_RANGE; plenty of Android 11+ HALs (LIMITED/LEGACY
+     * especially) don.t, and silently ignore the key — zoom would do nothing.
+     * Those fall back to the crop region (image-quality plan U-Frag.3/4).
+     */
+    private fun usesZoomRatio(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && characteristics?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) != null
 
     private fun cropRegionForZoom(ratio: Float): Rect {
         if (ratio <= 1.01f) return sensorArraySize
@@ -792,7 +825,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             // zoom must be reapplied explicitly here — otherwise the
             // saved photo would silently ignore the user's current pinch
             // /tick zoom level and capture at the sensor's default crop.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (usesZoomRatio()) {
                 it.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
                 it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
             } else {
@@ -1052,8 +1085,13 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
      * sessions often accept little else (U-Ext.4). Throws if anything fails;
      * the caller falls back to rrr's own processing (U-Ext.3).
      */
-    override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray = lifecycleMutex.withLock {
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Camera extensions need Android 12" }
+    override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) error("Camera extensions need Android 12")
+        return captureExtensionStillApi31(extension, mode)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private suspend fun captureExtensionStillApi31(extension: Int, mode: CaptureMode): ByteArray = lifecycleMutex.withLock {
         withContext(cameraDispatcher) {
             val device = cameraDevice ?: error("Camera not open")
             val surface = previewSurface ?: error("No preview surface")
@@ -1151,15 +1189,19 @@ fun decodeUprightJpeg(bytes: ByteArray): Bitmap? {
     val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
     val orientation = ExifInterface(ByteArrayInputStream(bytes))
         .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-    val rotationDegrees = when (orientation) {
+    val tagged = when (orientation) {
         ExifInterface.ORIENTATION_ROTATE_90 -> 90
         ExifInterface.ORIENTATION_ROTATE_180 -> 180
         ExifInterface.ORIENTATION_ROTATE_270 -> 270
         else -> 0
     }
+    val rotationDegrees = CaptureRules.rotationToApply(tagged, raw.width, raw.height)
     if (rotationDegrees == 0) return raw
     val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
     val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
     if (rotated !== raw) raw.recycle()
     return rotated
 }
+
+/** The HAL rejected a session's stream combination (onConfigureFailed) — the one failure a smaller still size can fix. */
+private class SessionConfigurationException(message: String) : IllegalStateException(message)

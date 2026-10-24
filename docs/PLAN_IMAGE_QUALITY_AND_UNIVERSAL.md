@@ -209,7 +209,22 @@ second brand.
   the mode UI is identical either way.
 - [ ] **U-Ext.4** Handle the extension session's restricted control set (often no manual control /
   limited zoom) without breaking the normal session path.
-  Sign-off: ____ / ____ / ____
+- 2026-10-24 **coded ahead of design-review Phase 4** (owner: "complete the remaining items"), as a
+  separate path so the normal session code is untouched. The vivo offers only **NIGHT** (back and
+  front); no HDR/BOKEH/AUTO, so only Night is routed.
+  - U-Ext.1: warm-up probe (`DeviceCameraCache.cameraExtensions`) → `SessionInfo`/`CameraConfig.extensions`.
+  - U-Ext.2: `CameraEngine.captureExtensionStill` — device stays open, the regular session is paused
+    under the lifecycle lock, a `CameraExtensionSession` (extension-supported preview + JPEG sizes)
+    takes one still, then the normal preview is restored. 15 s timeout. Saved as the vendor's JPEG,
+    or through the chosen filter.
+  - U-Ext.3: `CaptureNightUseCase` tries the vendor Night engine when offered; any failure (logged)
+    falls back to rrr's burst merge. The Night screen doesn't change.
+  - U-Ext.4: extension requests set only JPEG orientation/quality (the keys every extension supports).
+    Known limit: no GPS ("Save location") on vendor-Night shots — extensions don't take the key.
+  - *Tests:* `CameraRepositoryTest` +2 (extensions reach the screens; a failed extension capture is a
+    failure the caller falls back from). **To check on the vivo:** a Night shot comes from vivo's
+    engine (log + look vs rrr's merge vs stock Night), preview comes back after it, and a forced
+    failure falls back. The gate's "second brand" needs another phone.
 
 ### Phase U-Frag — Prove "every phone": the device matrix  *(ongoing)*
 **Exit gate:** the matrix below passes on ≥ 3 brands across LOW/MID/HIGH and at least one LIMITED or
@@ -223,6 +238,22 @@ LEGACY device.
   no crash; unsupported modes are hidden, not broken.
 - [ ] **U-Frag.4** Buggy-HAL guards: orientation tag trusted per device (passthrough, doc 03 §3.2.4),
   `abortCaptures` timeout path, dropped-frame timeout (design-review Phase 1.3).
+- 2026-10-24 **code done; the device matrix itself needs phones we don't have.**
+  - U-Frag.1 audit: no feature reads the brand (`MANUFACTURER`/`BRAND` appear nowhere). Fixed:
+    manual focus is offered only when `LENS_INFO_MINIMUM_FOCUS_DISTANCE > 0` (fixed-focus lenses had
+    a control that did nothing); the inert RAW toggle is hidden until a RAW pipeline exists.
+    Extensions and the vendor AWB mode were already capability-gated.
+  - U-Frag.2: a preview session rejected by the HAL (`onConfigureFailed`) retries once with a still
+    stream of at most half the pixels, 4:3 first (`CaptureRules.fallbackStillSize`). Exercising it
+    for real needs a phone whose HAL rejects the vivo's stream combination.
+  - U-Frag.3/4: `CONTROL_ZOOM_RATIO` only where `CONTROL_ZOOM_RATIO_RANGE` is advertised (Android 11+
+    LIMITED/LEGACY HALs that ignore it now zoom by crop region); a HAL that rotated the JPEG pixels
+    *and* kept the 90°/270° tag isn't rotated twice (`CaptureRules.rotationToApply`: sensors are
+    landscape, so a portrait frame tagged 90°/270° is already upright). Capture timeout + abort and
+    the dropped-frame timeout are design-review Phase 1.3 (already in).
+  - *Tests:* `CaptureRulesTest` +2 (fallback size; no double rotation). 190 unit tests, lint 0 errors.
+  - **Open:** the exit gate — the matrix on ≥ 3 brands across LOW/MID/HIGH plus a LIMITED/LEGACY
+    device. The API 28 emulator (LIMITED-class) can cover part of U-Frag.3.
   Sign-off: ____ / ____ / ____
 
 ## Step 4 — What am I missing?
@@ -262,3 +293,5 @@ fusion/alignment failure, so a bad merge can never lose the shot.
   deferred by the owner; its dark-scene alignment bug found on device and fixed.
 - 2026-10-24 — Q2.2 colour space + EXIF kept through processing; filters applied in every mode and
   previewed live. Emulator checks pass; vivo check pending.
+- 2026-10-24 — Q3, U-Ext (Night via the vivo Night extension, rrr merge fallback) and U-Frag code
+  done; device checks pending (vivo disconnected); U-Frag's multi-brand gate needs more phones.

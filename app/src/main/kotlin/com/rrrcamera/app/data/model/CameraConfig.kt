@@ -60,7 +60,9 @@ data class CameraConfig(
     /** EV per exposureCompensation index (CONTROL_AE_COMPENSATION_STEP), from CameraOpenInfo — lets the UI convert its EV-based slider range into index units. */
     val exposureStep: Float = 1f / 3f,
     /** See SessionInfo.extensions. */
-    val extensions: List<String> = emptyList()
+    val extensions: List<String> = emptyList(),
+    /** See SessionInfo.supportsManualFocus. */
+    val supportsManualFocus: Boolean = false
 ) {
     companion object {
         /** Before the first open, [info] is null and the session-reported fields keep their defaults. */
@@ -88,7 +90,8 @@ data class CameraConfig(
                 exposureMin = info.exposureMin,
                 exposureMax = info.exposureMax,
                 exposureStep = info.exposureStep,
-                extensions = info.extensions
+                extensions = info.extensions,
+                supportsManualFocus = info.supportsManualFocus
             )
         }
     }

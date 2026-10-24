@@ -21,7 +21,6 @@ import com.rrrcamera.app.ui.component.settings.isp.JpegQualitySetting
 import com.rrrcamera.app.ui.component.settings.photo.GridSetting
 import com.rrrcamera.app.ui.component.settings.photo.LocationSetting
 import com.rrrcamera.app.ui.component.settings.photo.HdrSetting
-import com.rrrcamera.app.ui.component.settings.photo.RawSetting
 import com.rrrcamera.app.ui.component.settings.photo.TimerSetting
 import com.rrrcamera.app.ui.component.settings.video.FpsSetting
 import com.rrrcamera.app.ui.component.settings.video.ResolutionSetting
@@ -71,7 +70,8 @@ fun SettingsBottomSheet(
             TimerSetting(selected = settings.timerSeconds, onSelect = settingsViewModel::setTimerSeconds)
             GridSetting(enabled = settings.gridEnabled, onToggle = settingsViewModel::setGridEnabled)
             LocationSetting(enabled = settings.saveLocation, onToggle = settingsViewModel::setSaveLocation)
-            RawSetting(enabled = settings.rawEnabled, onToggle = settingsViewModel::setRawEnabled)
+            // RawSetting is hidden until a RAW pipeline exists — a toggle that does nothing
+            // isn't a feature (image-quality plan U-Frag.1, UI plan U2.5).
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = CameraSurfaceVariant)
 

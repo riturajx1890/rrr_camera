@@ -40,7 +40,9 @@ data class SessionInfo(
     val zoomMaxRatio: Float,
     val availableZoomRatios: List<Float>,
     /** Vendor extensions this camera offers (Camera2 extensions: "NIGHT", "HDR", …) — image-quality plan U-Ext.1. */
-    val extensions: List<String> = emptyList()
+    val extensions: List<String> = emptyList(),
+    /** Manual focus is offered only when the lens supports it (image-quality plan U-Frag.1). */
+    val supportsManualFocus: Boolean = false
 )
 
 /** The session shapes CameraEngine builds: only Video differs (16:9 preview, fps range, stabilisation). */

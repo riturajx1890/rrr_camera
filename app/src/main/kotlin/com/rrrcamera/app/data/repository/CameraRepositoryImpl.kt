@@ -165,7 +165,8 @@ class CameraRepositoryImpl(
             zoomMinRatio = zoomMin,
             zoomMaxRatio = zoomMax,
             availableZoomRatios = availableRatios,
-            extensions = extensionsFor(cameraId)
+            extensions = extensionsFor(cameraId),
+            supportsManualFocus = info.supportsManualFocus
         )
         updateIntent { it.copy(zoomRatio = clampedZoom) }
     }

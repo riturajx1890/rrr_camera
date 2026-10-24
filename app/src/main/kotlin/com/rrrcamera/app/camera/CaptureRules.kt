@@ -52,4 +52,27 @@ object CaptureRules {
      */
     fun zeroShutterLag(keySupported: Boolean, flashOff: Boolean, msSinceExposureChange: Long): Boolean =
         keySupported && flashOff && msSinceExposureChange >= ZSL_SETTLE_MS
+
+    /**
+     * Image-quality plan U-Frag.4: how far to turn a decoded HAL JPEG to make
+     * it upright. Normally the EXIF tag ([taggedDegrees]). But camera sensors
+     * are landscape, so a JPEG that is already portrait while tagged 90°/270°
+     * comes from a HAL that rotated the pixels AND kept the tag — turning it
+     * again would save it sideways. Then nothing more is applied.
+     */
+    fun rotationToApply(taggedDegrees: Int, width: Int, height: Int): Int =
+        if ((taggedDegrees == 90 || taggedDegrees == 270) && height > width) 0 else taggedDegrees
+
+    /**
+     * Image-quality plan U-Frag.2: some HALs can't run the largest JPEG
+     * stream next to the preview and reject the session (onConfigureFailed).
+     * The retry uses the largest size at most half the pixels of [failed],
+     * 4:3 if there is one. Null when nothing smaller exists.
+     */
+    internal fun fallbackStillSize(available: List<PixelSize>, failed: PixelSize): PixelSize? {
+        val budget = failed.width.toLong() * failed.height / 2
+        val smaller = available.filter { it.width.toLong() * it.height <= budget }
+        val fourThree = smaller.filter { val r = it.width.toFloat() / it.height; r in 1.20f..1.45f }
+        return fourThree.ifEmpty { smaller }.maxByOrNull { it.width.toLong() * it.height }
+    }
 }

@@ -583,12 +583,18 @@ private fun BoxScope.ViewfinderOverlayContent(
                 maxZoom = config.zoomMaxRatio,
                 onZoomChanged = onZoomChanged
             )
-            FocusControl(
-                isManualFocus = isManualFocus,
-                focusDistance = focusDistance,
-                onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
-                onManualFocusChange = onManualFocusChange
-            )
+            // Fixed-focus lenses get no manual-focus control (U-Frag.1); the
+            // gap keeps the zoom pill centred.
+            if (config.supportsManualFocus) {
+                FocusControl(
+                    isManualFocus = isManualFocus,
+                    focusDistance = focusDistance,
+                    onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+                    onManualFocusChange = onManualFocusChange
+                )
+            } else {
+                Spacer(Modifier.size(CameraSize.roundControl))
+            }
         }
     } else {
         ExposureControl(
@@ -601,13 +607,15 @@ private fun BoxScope.ViewfinderOverlayContent(
             onExposureChange = onExposureChange,
             modifier = Modifier.align(Alignment.BottomStart).padding(start = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
         )
-        FocusControl(
-            isManualFocus = isManualFocus,
-            focusDistance = focusDistance,
-            onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
-            onManualFocusChange = onManualFocusChange,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
-        )
+        if (config.supportsManualFocus) {
+            FocusControl(
+                isManualFocus = isManualFocus,
+                focusDistance = focusDistance,
+                onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
+                onManualFocusChange = onManualFocusChange,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
+            )
+        }
     }
 
     if (!isCameraReady) {
