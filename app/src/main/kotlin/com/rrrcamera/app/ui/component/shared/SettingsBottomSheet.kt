@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rrrcamera.app.ui.component.settings.isp.JpegQualitySetting
 import com.rrrcamera.app.ui.component.settings.photo.GridSetting
+import com.rrrcamera.app.ui.component.settings.photo.LocationSetting
 import com.rrrcamera.app.ui.component.settings.photo.HdrSetting
 import com.rrrcamera.app.ui.component.settings.photo.RawSetting
 import com.rrrcamera.app.ui.component.settings.photo.TimerSetting
@@ -69,6 +70,7 @@ fun SettingsBottomSheet(
             HdrSetting(selected = settings.hdrMode, onSelect = settingsViewModel::setHdrMode)
             TimerSetting(selected = settings.timerSeconds, onSelect = settingsViewModel::setTimerSeconds)
             GridSetting(enabled = settings.gridEnabled, onToggle = settingsViewModel::setGridEnabled)
+            LocationSetting(enabled = settings.saveLocation, onToggle = settingsViewModel::setSaveLocation)
             RawSetting(enabled = settings.rawEnabled, onToggle = settingsViewModel::setRawEnabled)
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = CameraSurfaceVariant)

@@ -3,6 +3,7 @@ package com.rrrcamera.app
 import android.content.Context
 import android.util.Log
 import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.data.datasource.LocationSource
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.core.utils.DeviceCapability
 import com.rrrcamera.app.core.utils.DeviceTier
@@ -49,8 +50,13 @@ class AppContainer(context: Context) {
     val cameraEngine by lazy { CameraEngine(appContext) }
     val galleryRepository by lazy { GalleryRepositoryImpl(appContext) }
     val settingsRepository by lazy { SettingsRepositoryImpl(appContext) }
+    val locationSource by lazy { LocationSource(appContext) }
     val cameraRepository by lazy {
-        CameraRepositoryImpl(cameraEngine, galleryRepository, settingsRepository, appScope)
+        CameraRepositoryImpl(
+            cameraEngine, galleryRepository, settingsRepository, appScope,
+            location = locationSource::current,
+            refreshLocation = locationSource::refresh
+        )
     }
 
     val deviceTier by lazy { DeviceCapability.overallTier(appContext) }

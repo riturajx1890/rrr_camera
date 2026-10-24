@@ -26,6 +26,7 @@ private object Keys {
     val RAW_ENABLED = booleanPreferencesKey("raw_enabled")
     val TIMER_SECONDS = intPreferencesKey("timer_seconds")
     val GRID_ENABLED = booleanPreferencesKey("grid_enabled")
+    val SAVE_LOCATION = booleanPreferencesKey("save_location")
 }
 
 /**
@@ -48,7 +49,8 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             hdrMode = prefs[Keys.HDR_MODE]?.let { name -> runCatching { HdrMode.valueOf(name) }.getOrNull() } ?: HdrMode.OFF,
             rawEnabled = prefs[Keys.RAW_ENABLED] ?: false,
             timerSeconds = prefs[Keys.TIMER_SECONDS] ?: 0,
-            gridEnabled = prefs[Keys.GRID_ENABLED] ?: false
+            gridEnabled = prefs[Keys.GRID_ENABLED] ?: false,
+            saveLocation = prefs[Keys.SAVE_LOCATION] ?: false
         )
     }
 
@@ -82,5 +84,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
 
     override suspend fun setGridEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.GRID_ENABLED] = enabled }
+    }
+
+    override suspend fun setSaveLocation(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SAVE_LOCATION] = enabled }
     }
 }

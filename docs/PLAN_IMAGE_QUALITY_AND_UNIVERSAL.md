@@ -174,6 +174,26 @@ no regression when a key is unsupported (the `IspTuning.safe {}` DSL already swa
 - [ ] **Q3.3** `JPEG_GPS_LOCATION` when the user has granted location and enabled geotagging (new
   setting, off by default).
 - [ ] **Q3.4** `CONTROL_AE_TARGET_FPS_RANGE` for preview/video smoothness per mode.
+- 2026-10-24 **coded** (owner: Q3 before the background-capture queue, which is design-review
+  Phase 4 and stays there):
+  - Q3.1: stills set `CONTROL_ENABLE_ZSL` **both ways** where the key is advertised — on only with
+    flash off and ≥ 1 s since the last exposure change (`CaptureRules.zeroShutterLag`). A HAL that
+    defaults ZSL on for stills would otherwise hand an HDR bracket a buffered frame at the old
+    exposure. The still's result logs whether ZSL took effect.
+  - Q3.2: evaluation, not adoption. The boost is only an input when AE is off; rrr runs auto AE, so
+    the HAL picks it. The still's result now logs `postRawBoost` next to ISO/exposure so the device
+    values are on record; adopting it belongs with a manual-exposure (Pro) mode.
+  - Q3.3: "Save location" setting, off by default; turning it on asks for location (approximate is
+    enough) and only switches on if granted. `LocationSource` (platform LocationManager): newest fix
+    under 10 min at capture (never blocks the shutter), one background refresh when the camera opens
+    (API 30+). Set on the still as `JPEG_GPS_LOCATION`; `ExifCopy` already carries GPS through processing.
+  - Q3.4: `CaptureRules.previewFpsRange` — Photo/Portrait preview tops out at 30 with a floor of 15
+    (no choppy 7 fps framing), Night takes the lowest floor (long exposures, brighter preview), Video
+    keeps its fixed rate.
+  - *Tests:* `CaptureRulesTest` 6, `CameraRepositoryTest` +1 (GPS only when the setting is on).
+    186 unit tests pass, lint 0 errors.
+  - **Still to check on the vivo:** the still log (ZSL key advertised / took effect, boost value), a
+    photo with "Save location" on has GPS EXIF and one with it off doesn't, preview smoothness.
   Sign-off: ____ / ____ / ____
 
 ### Phase U-Ext — Vendor extensions: each phone's own Night/HDR/Bokeh  *(needs design-review Phase 4)*

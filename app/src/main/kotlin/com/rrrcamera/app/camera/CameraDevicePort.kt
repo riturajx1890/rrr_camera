@@ -1,6 +1,7 @@
 package com.rrrcamera.app.camera
 
 import android.graphics.SurfaceTexture
+import android.location.Location
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,8 @@ interface CameraDevicePort {
     fun setExposureCompensation(value: Int)
     fun setFlashMode(mode: FlashMode)
     fun setJpegQuality(value: Int)
+    /** GPS written into the next stills' EXIF by the HAL; null = none (image-quality plan Q3.3). */
+    fun setJpegLocation(location: Location?)
     fun focusAt(tapX: Float, tapY: Float)
     suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean
     fun unlockFocus()

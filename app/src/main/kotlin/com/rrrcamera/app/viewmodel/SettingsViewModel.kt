@@ -47,4 +47,8 @@ class SettingsViewModel(private val settingsRepository: SettingsRepository) : Vi
     fun setGridEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setGridEnabled(enabled) }
     }
+
+    fun setSaveLocation(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setSaveLocation(enabled) }
+    }
 }

@@ -2,6 +2,7 @@ package com.rrrcamera.app.data.repository
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.location.Location
 import android.net.Uri
 import com.rrrcamera.app.camera.CameraDevicePort
 import com.rrrcamera.app.camera.PhysicalLens
@@ -48,7 +49,10 @@ class CameraRepositoryImpl(
     // Device facts, from DeviceCameraCache on the phone; tests pass their own.
     private val backLenses: () -> List<PhysicalLens> = { DeviceCameraCache.backLenses },
     private val frontCameraId: () -> String? = { DeviceCameraCache.frontCameraId },
-    lensesReady: StateFlow<Boolean> = DeviceCameraCache.warmed
+    lensesReady: StateFlow<Boolean> = DeviceCameraCache.warmed,
+    // "Save location" (Q3.3): the newest recent fix, and a background refresh.
+    private val location: () -> Location? = { null },
+    private val refreshLocation: () -> Unit = {}
 ) : CameraRepository {
 
     private val intent = MutableStateFlow(CameraIntent())
@@ -68,6 +72,8 @@ class CameraRepositoryImpl(
     private val _sessionGeneration = MutableStateFlow(0)
     override val sessionGeneration: StateFlow<Int> = _sessionGeneration.asStateFlow()
 
+    @Volatile private var saveLocation = false
+
     init {
         // The lens list is empty until DeviceCameraCache.warm() finishes, which
         // can be after this repository is built; recompute once it has.
@@ -80,6 +86,7 @@ class CameraRepositoryImpl(
         scope.launch(Dispatchers.Main.immediate) {
             settingsRepository.settings.collect { s ->
                 cameraEngine.setJpegQuality(s.jpegQuality)
+                saveLocation = s.saveLocation
                 updateIntent {
                     it.copy(
                         jpegQuality = s.jpegQuality,
@@ -109,6 +116,7 @@ class CameraRepositoryImpl(
     }
 
     override suspend fun bindPreview(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
+        if (saveLocation) refreshLocation()
         val wanted = intent.value
         val cameraId = _sessionConfig.value.cameraId
         // open() closes the current session first — nothing is open until it returns.
@@ -160,6 +168,12 @@ class CameraRepositoryImpl(
         updateIntent { it.copy(zoomRatio = clampedZoom) }
     }
 
+    // The still carries GPS only when the user turned "Save location" on.
+    private suspend fun captureStillTagged(): ByteArray {
+        cameraEngine.setJpegLocation(if (saveLocation) location() else null)
+        return cameraEngine.captureStill()
+    }
+
     override val isRecording: StateFlow<Boolean> = cameraEngine.isRecording
     override val recordingResults: StateFlow<RecordingEvent?> = cameraEngine.recordingResults
     override val disconnects: StateFlow<Int> = cameraEngine.disconnects
@@ -171,7 +185,7 @@ class CameraRepositoryImpl(
     }
 
     override suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
-        val jpeg = cameraEngine.captureStill()
+        val jpeg = captureStillTagged()
         // Decoded here on Default, not on the camera thread (doc 03 P6).
         val decoded = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
             ?: error("Could not decode captured JPEG")
@@ -186,7 +200,7 @@ class CameraRepositoryImpl(
     }
 
     override suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri> = runCatching {
-        galleryRepository.createPendingPhotoFromJpeg(displayName, cameraEngine.captureStill())
+        galleryRepository.createPendingPhotoFromJpeg(displayName, captureStillTagged())
     }
 
     // Both video calls rebuild the capture session (TEMPLATE_RECORD and back),

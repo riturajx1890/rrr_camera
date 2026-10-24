@@ -18,6 +18,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
+import android.location.Location
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
@@ -135,6 +136,11 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     private var jpegQuality: Int = 97
     private var currentExposureCompensation: Int = 0
     private var currentZoomRatio: Float = 1f
+    // When the exposure last changed — zero shutter lag waits out the frames
+    // buffered at the old exposure (CaptureRules.zeroShutterLag).
+    private var lastExposureChangeNanos = 0L
+    // GPS for the still's EXIF; null unless "Save location" is on (Q3.3).
+    private var jpegLocation: Location? = null
 
     private var afRevertRunnable: Runnable? = null
 
@@ -370,7 +376,16 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
                 it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
                 IspTuning.applyToPreview(it, flashMode, isFrontCamera, supportsVendorAwb)
-                if (mode == CaptureMode.VIDEO) applyVideoTuning(it, videoFps, stabilizationEnabled)
+                if (mode == CaptureMode.VIDEO) {
+                    applyVideoTuning(it, videoFps, stabilizationEnabled)
+                } else {
+                    // Q3.4: smooth framing in photo modes, long exposures in Night.
+                    val ranges = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                        ?.map { range -> range.lower..range.upper }.orEmpty()
+                    CaptureRules.previewFpsRange(ranges, mode, videoFps)?.let { range ->
+                        it.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.last))
+                    }
+                }
             }
             previewRequestBuilder = builder
 
@@ -651,9 +666,15 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         }
     }
 
+    override fun setJpegLocation(location: Location?) = onCamera { jpegLocation = location }
+
+    private fun supportsRequestKey(key: CaptureRequest.Key<*>): Boolean =
+        characteristics?.availableCaptureRequestKeys?.contains(key) == true
+
     override fun setExposureCompensation(value: Int) = onCamera {
         val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         currentExposureCompensation = if (range != null) value.coerceIn(range.lower, range.upper) else value
+        lastExposureChangeNanos = System.nanoTime()
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
         try {
@@ -703,6 +724,18 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                                         matcher.onStarted(job, timestamp)
                                     }
 
+                                    // What the HAL actually used — the evidence for Q3.2
+                                    // (post-RAW boost) and Q3.1 (whether ZSL took effect).
+                                    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                                        val zsl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) result.get(CaptureResult.CONTROL_ENABLE_ZSL) else null
+                                        Log.i(
+                                            TAG,
+                                            "still: iso=${result.get(CaptureResult.SENSOR_SENSITIVITY)} " +
+                                                "postRawBoost=${result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)} " +
+                                                "exposureNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} zsl=$zsl"
+                                        )
+                                    }
+
                                     override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                                         matcher.onFailed(job, IllegalStateException("Capture failed: reason=${failure.reason}"))
                                     }
@@ -733,6 +766,17 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
             it.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
             carryFocusAndExposureLock(it)
+            // Q3.1: set both ways — some HALs default ZSL on for stills,
+            // which would hand an HDR bracket a frame at the old exposure.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && supportsRequestKey(CaptureRequest.CONTROL_ENABLE_ZSL)) {
+                val sinceExposureChangeMs = (System.nanoTime() - lastExposureChangeNanos) / 1_000_000
+                it.set(
+                    CaptureRequest.CONTROL_ENABLE_ZSL,
+                    CaptureRules.zeroShutterLag(keySupported = true, flashOff = flashMode == FlashMode.OFF, msSinceExposureChange = sinceExposureChangeMs)
+                )
+            }
+            // Q3.3: only when the user turned "Save location" on (null otherwise).
+            jpegLocation?.let { location -> it.set(CaptureRequest.JPEG_GPS_LOCATION, location) }
             // Still capture is a fresh request (createCaptureRequest
             // doesn't inherit the repeating preview request's state), so
             // zoom must be reapplied explicitly here — otherwise the

@@ -26,5 +26,7 @@ data class AppSettings(
     /** Persisted but currently inert — no RAW capture pipeline exists yet, see RawSetting.kt. */
     val rawEnabled: Boolean = false,
     val timerSeconds: Int = 0,
-    val gridEnabled: Boolean = false
+    val gridEnabled: Boolean = false,
+    /** Write GPS into photos (image-quality plan Q3.3). Off until the user turns it on and grants location. */
+    val saveLocation: Boolean = false
 )

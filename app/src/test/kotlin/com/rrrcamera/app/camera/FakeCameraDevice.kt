@@ -1,6 +1,7 @@
 package com.rrrcamera.app.camera
 
 import android.graphics.SurfaceTexture
+import android.location.Location
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import kotlinx.coroutines.CompletableDeferred
@@ -101,6 +102,7 @@ class FakeCameraDevice : CameraDevicePort {
     override fun setExposureCompensation(value: Int) { calls += "ev($value)" }
     override fun setFlashMode(mode: FlashMode) { calls += "flash($mode)" }
     override fun setJpegQuality(value: Int) { calls += "jpeg($value)" }
+    override fun setJpegLocation(location: Location?) { calls += "location(${location != null})" }
     override fun focusAt(tapX: Float, tapY: Float) { calls += "focus" }
     override suspend fun lockFocusAt(tapX: Float, tapY: Float): Boolean = true.also { calls += "lock" }
     override fun unlockFocus() { calls += "unlock" }

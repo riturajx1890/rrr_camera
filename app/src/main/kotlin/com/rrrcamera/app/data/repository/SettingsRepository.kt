@@ -16,4 +16,5 @@ interface SettingsRepository {
     suspend fun setRawEnabled(enabled: Boolean)
     suspend fun setTimerSeconds(seconds: Int)
     suspend fun setGridEnabled(enabled: Boolean)
+    suspend fun setSaveLocation(enabled: Boolean)
 }

@@ -1,6 +1,7 @@
 package com.rrrcamera.app.data.repository
 
 import android.graphics.SurfaceTexture
+import android.location.Location
 import com.rrrcamera.app.camera.FakeCameraDevice
 import com.rrrcamera.app.camera.PhysicalLens
 import com.rrrcamera.app.camera.ZoomMath
@@ -54,8 +55,23 @@ class CameraRepositoryTest {
         scope = backgroundScope,
         backLenses = { lenses },
         frontCameraId = { "1" },
-        lensesReady = lensesReady
+        lensesReady = lensesReady,
+        location = { fix }
     )
+
+    private val fix = Location("test") // inert stub on the JVM; only its presence matters
+
+    @Test
+    fun `photos carry GPS only when Save location is on`() = runTest {
+        val repo = repository()
+        repo.bindPreview(texture, 1080, 1440)
+
+        repo.capturePendingPhotoPassthrough("off")
+        settings.state.update { it.copy(saveLocation = true) }
+        repo.capturePendingPhotoPassthrough("on")
+
+        assertEquals(listOf("location(false)", "location(true)"), camera.calls.filter { it.startsWith("location") })
+    }
 
     @Test
     fun `an open never changes the session config it was opened for`() = runTest {
@@ -168,6 +184,7 @@ class CameraRepositoryTest {
         override suspend fun setRawEnabled(enabled: Boolean) = state.update { it.copy(rawEnabled = enabled) }
         override suspend fun setTimerSeconds(seconds: Int) = state.update { it.copy(timerSeconds = seconds) }
         override suspend fun setGridEnabled(enabled: Boolean) = state.update { it.copy(gridEnabled = enabled) }
+        override suspend fun setSaveLocation(enabled: Boolean) = state.update { it.copy(saveLocation = enabled) }
     }
 
     private fun unusedGallery(): GalleryRepository =
