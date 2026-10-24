@@ -62,6 +62,28 @@ interior) shows no edge halos and keeps global contrast, side by side with the s
   *Tests:* known-shift fixture aligns; over-threshold shift → rejection path.
 - Note: bracketing math (EV steps, symmetric clamp) is already fixed — design-review Phase 1.7.
   Waiting on `CONTROL_AE_STATE` instead of the 400 ms delay is design-review Phase 4.4.
+- 2026-10-24 **Q1.1 + Q1.2 coded.**
+  - Root cause, reproduced: on a smooth light falloff shot at -2/0/+2 EV, the single-scale fusion
+    jumped **149 levels between two neighbouring pixels** where a bracket clips (the contrast score
+    spikes there and the weight flips) — the hard bands of the "painting" look.
+  - Q1.1: multi-scale fusion within the heap. A full pyramid of three 12 MP frames is ~750 MB, so
+    only the finest band (above ¼ resolution) is full size, computed and blended pixel by pixel and
+    never stored; the coarse bands go through a real pyramid (box down, bilinear up, down to 2 px)
+    built from a ¼-scale copy of each frame (~40 MB). Well-exposedness from a 256-entry table
+    instead of 9 `exp()` per pixel. Same ramp now: largest neighbour step 5 levels; a gentle ~12-level
+    dip over ~10 px remains where the +2 EV frame clips.
+  - Q1.2: `HdrAlign` — Ward's median threshold bitmaps on a ⅛-scale proxy, ±64 px, exposure-invariant
+    (NightMerge's SAD can't compare ±2 EV frames). Brackets shifted in place onto the normal frame;
+    residual mismatch > 20 % → no fusion, the normal frame is kept (logged).
+  - *Tests:* `HdrMergeTest` +2 (smooth falloff: neighbour step ≤ 8, fails at 149 on the old code;
+    high-contrast edge: each side takes its best-exposed bracket), `HdrAlignTest` 3 (±2 EV shift
+    found, brackets shifted back, unrelated frame rejected). 168 unit tests pass.
+  - Known: next to a large bright area the darkest pixels can be pulled down (the classic
+    exposure-fusion halo; the box filters make it a bit stronger) — a ramp from zero light at the
+    image edge crushed its first 16 px to black in the synthetic test. Watch for it on device.
+  - Emulator: HDR shot fuses and saves. **Still to check on the vivo** (device checklist 1–2): window
+    + interior side by side with stock, hand-shake shot (aligned or rejected, never a smeared
+    double image), dark corners next to bright areas, save time vs ~30 s before. Then tick.
   Sign-off: ____ / ____ / ____
 
 ### Phase Q2 — Colour + detail fidelity  *(needs the capture coordinator: design-review Phase 4)*
@@ -163,3 +185,4 @@ fusion/alignment failure, so a bad merge can never lose the shot.
 - 2026-10-23 — Plan written from the vivo teardown (doc 05). Nothing coded yet.
 - 2026-10-24 — Order set: Q2.1 then Q1, before design-review Phase 3. Q2.1 plain-photo passthrough
   coded (Main filter = untouched, owner decision); emulator check passes, vivo check pending.
+- 2026-10-24 — Q1.1 multi-scale fusion + Q1.2 MTB alignment coded with tests; vivo check pending.

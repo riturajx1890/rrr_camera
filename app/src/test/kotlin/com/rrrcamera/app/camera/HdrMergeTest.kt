@@ -57,6 +57,62 @@ class HdrMergeTest {
         assert(Math.abs(eb - ab) <= tolerance) { "B mismatch: expected $eb got $ab" }
     }
 
+    /**
+     * The "painting" look: a smooth light falloff (a wall lit from one side),
+     * shot at -2 / 0 / +2 EV so the brackets clip at different places. A
+     * single-scale blend switches weight between brackets pixel by pixel,
+     * and where one bracket clips the tone jumped by 149 levels between two
+     * neighbouring pixels — a hard band across a smooth falloff. A step of
+     * ~8 levels between neighbours on a smooth gradient is where a band
+     * becomes visible. (Square, so the pyramid gets its coarse levels, as a
+     * real photo does.)
+     */
+    @Test
+    fun `a smooth light falloff stays smooth after fusion`() {
+        val width = 256
+        val height = 256
+        fun bracket(gain: Float) = IntArray(width * height) { i ->
+            val radiance = (i % width + 1) / width.toFloat() // 0..1, darkest on the left
+            val v = (255f * radiance * gain).toInt().coerceIn(0, 255)
+            argb(255, v, (v * 0.9f).toInt(), (v * 0.7f).toInt()) // warm light, not gray
+        }
+        val fused = HdrMerge.fusePixels(listOf(bracket(0.25f), bracket(1f), bracket(4f)), width, height)
+
+        val row = (height / 2) * width
+        var worstStep = 0
+        for (x in 1 until width) {
+            val previous = (fused[row + x - 1] ushr 8) and 0xFF
+            val current = (fused[row + x] ushr 8) and 0xFF
+            worstStep = maxOf(worstStep, kotlin.math.abs(current - previous))
+        }
+        assert(worstStep <= 8) { "tone jumped $worstStep levels between neighbouring pixels on a smooth ramp" }
+        val darkEnd = (fused[row + 32] ushr 8) and 0xFF
+        val brightEnd = (fused[row + width - 1] ushr 8) and 0xFF
+        assert(brightEnd > darkEnd) { "the ramp's bright end ($brightEnd) must stay brighter than its dark end ($darkEnd)" }
+    }
+
+    @Test
+    fun `each side of a high-contrast edge takes its best-exposed bracket`() {
+        val width = 64
+        val height = 16
+        // Dark object on the left, bright window on the right.
+        fun bracket(dark: Int, bright: Int) = IntArray(width * height) { i ->
+            val v = if (i % width < width / 2) dark else bright
+            argb(255, v, v, v)
+        }
+        val under = bracket(dark = 10, bright = 140)  // window well exposed
+        val normal = bracket(dark = 40, bright = 230)
+        val over = bracket(dark = 120, bright = 255)  // shadows well exposed
+
+        val fused = HdrMerge.fusePixels(listOf(under, normal, over), width, height)
+
+        val farLeft = fused[8 * width + 2] and 0xFF
+        val farRight = fused[8 * width + width - 3] and 0xFF
+        assert(farLeft > 40) { "shadows should be lifted toward the over frame, got $farLeft" }
+        assert(farRight < 230) { "highlights should be pulled toward the under frame, got $farRight" }
+    }
+
+
     /** A varied gradient pattern (never flat) so contrast/saturation weights are never degenerate. */
     private fun testPattern(width: Int, height: Int, seed: Int, brightnessShift: Int = 0): IntArray =
         IntArray(width * height) { i ->
