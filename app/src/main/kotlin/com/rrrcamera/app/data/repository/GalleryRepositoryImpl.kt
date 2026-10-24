@@ -13,6 +13,7 @@ import com.rrrcamera.app.camera.sampleSizeFor
 import com.rrrcamera.app.data.datasource.MediaPublisher
 import com.rrrcamera.app.data.model.MediaItem
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -24,11 +25,23 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
     // prefix is what distinguishes this app's own shots, not a dedicated
     // folder. See MediaPublisher for how each API level keeps an incomplete
     // photo out of the gallery.
-    override suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri = withContext(Dispatchers.IO) {
+    override suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri =
+        writePendingPhoto(displayName) { stream ->
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)) { "JPEG encode failed" }
+        }
+
+    // The camera's own bytes, untouched: no decode/re-encode generation loss,
+    // and the HAL's EXIF (exposure, ISO, lens, orientation tag) and colour
+    // profile survive. Plain photos used to lose all of it (image-quality
+    // plan Q2.1, design doc 03 §3.2.4).
+    override suspend fun createPendingPhotoFromJpeg(displayName: String, jpeg: ByteArray): Uri =
+        writePendingPhoto(displayName) { stream -> stream.write(jpeg) }
+
+    private suspend fun writePendingPhoto(displayName: String, write: (OutputStream) -> Unit): Uri = withContext(Dispatchers.IO) {
         if (!MediaPublisher.isScopedStorage) {
             val file = File(MediaPublisher.pendingDir(context), "$displayName.jpg")
             try {
-                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it)) { "JPEG encode failed" } }
+                file.outputStream().use(write)
             } catch (e: Throwable) {
                 file.delete()
                 throw e
@@ -45,9 +58,7 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
             ?: error("MediaStore insert returned null")
         try {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)) { "JPEG encode failed" }
-            } ?: error("Could not open output stream for $uri")
+            context.contentResolver.openOutputStream(uri)?.use(write) ?: error("Could not open output stream for $uri")
         } catch (e: Throwable) {
             runCatching { context.contentResolver.delete(uri, null, null) }
             throw e

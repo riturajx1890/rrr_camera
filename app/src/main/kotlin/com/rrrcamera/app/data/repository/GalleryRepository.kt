@@ -14,6 +14,9 @@ interface GalleryRepository {
      */
     suspend fun createPendingPhoto(displayName: String, bitmap: Bitmap, jpegQuality: Int): Uri
 
+    /** Same, from the camera's JPEG bytes written as they are (no re-encode). */
+    suspend fun createPendingPhotoFromJpeg(displayName: String, jpeg: ByteArray): Uri
+
     /** Makes a pending photo visible. Returns its final Uri, which differs from [pending] on API 24–28. */
     suspend fun publishPhoto(pending: Uri): Uri
 

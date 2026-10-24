@@ -35,6 +35,14 @@ interface CameraRepository {
      */
     suspend fun capturePendingPhoto(displayName: String): Result<Uri>
 
+    /**
+     * Same, but the camera's JPEG is saved exactly as the HAL produced it —
+     * no decode, no re-encode, EXIF and colour profile intact. For shots no
+     * stage will process. The pixels stay in sensor orientation with the
+     * EXIF orientation tag, which every viewer applies.
+     */
+    suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri>
+
     /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off [isRecording] instead. */
     suspend fun startVideoRecording(): Result<Unit>
     suspend fun stopVideoRecording(): Result<RecordingResult>

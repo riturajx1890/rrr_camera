@@ -4,10 +4,13 @@ Started 2026-10-23. Follows [WORKING_WITH_CLAUDE.md](WORKING_WITH_CLAUDE.md). So
 the vivo stock camera and reading rrr's current capture path against it — see
 [design/05-vivo-reference-and-universal.md](design/05-vivo-reference-and-universal.md).
 
-Status: **Not started.** This plan owns the work the vivo teardown surfaced that the other plans
-don't already cover. It **depends on** [PLAN_DESIGN_REVIEW_FIXES.md](PLAN_DESIGN_REVIEW_FIXES.md):
-Phases Q1/Q3 can run now, but Q2/U-Ext/U-Frag need the capture coordinator (design-review Phase 4)
-first. Order across all plans is in [README.md](README.md).
+Status: **In progress (2026-10-24).** Order agreed with the owner: **Q2.1 (plain photos untouched)
+first, then Q1 (HDR)**, both before design-review Phase 3. Q2.1's plain-photo part was pulled ahead
+of design-review Phase 4 — it only touches the plain-photo save path; 4.3 builds on it. This plan
+owns the work the vivo teardown surfaced that the other plans don't already cover. It **depends on**
+[PLAN_DESIGN_REVIEW_FIXES.md](PLAN_DESIGN_REVIEW_FIXES.md): Q1/Q3 and Q2.1 (plain photos) run now;
+Q2.2/U-Ext/U-Frag need the capture coordinator (design-review Phase 4). Order across all plans is in
+[README.md](README.md).
 
 > Do **not** aim for "vivo quality on every phone" — that needs vivo's HAL and is impossible off
 > vivo hardware (doc 05 §1). Aim for: rrr's own processing everywhere, each phone's extensions where
@@ -68,6 +71,17 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
 - [ ] **Q2.1 Passthrough plain photos** — coordinate with design-review Phase 4.3: no decode, no
   re-encode, HAL bytes written as-is, EXIF copied. (Owned there; this plan tracks the *quality*
   acceptance.)
+  - 2026-10-24 **plain-photo part done ahead of Phase 4.** `CapturePhotoUseCase`: when no stage will
+    touch the pixels (no super-res, and filter = Main or none), `capturePendingPhotoPassthrough` →
+    `GalleryRepository.createPendingPhotoFromJpeg` writes the HAL bytes as-is. **Owner decision:
+    Main counts as "no filter"** — its `contrastBlack = 0.85` only flattened the camera's rendering
+    (a likely part of the "dull" look). Other filters, super-res, HDR, Night, Portrait unchanged
+    (they still decode; Portrait/scene ML needs upright pixels — Phase 4.3 handles those with an
+    EXIF copy). Pixels stay sensor-oriented with the HAL orientation tag, as in the stock camera.
+  - Verified on the API 28 emulator: a plain shot keeps **37 EXIF tags** (Make, Model,
+    ExposureTime, ISO, FocalLength, Orientation 6) vs 6 tags / no camera data before; shows upright
+    in the in-app gallery and the system viewer. **Still to check on the vivo:** upright back and
+    front shots, EXIF present, and side by side with the stock camera (detail, colour) — then tick.
 - [ ] **Q2.2 Preserve the colour profile on the processed path.** When a shot *is* processed
   (HDR/Night/Portrait/filter), decode with `inPreferredColorSpace` set to the JPEG's own profile,
   process in that space (or a defined working space), and write the profile back on encode. Never
@@ -147,3 +161,5 @@ fusion/alignment failure, so a bad merge can never lose the shot.
 
 ## Change log
 - 2026-10-23 — Plan written from the vivo teardown (doc 05). Nothing coded yet.
+- 2026-10-24 — Order set: Q2.1 then Q1, before design-review Phase 3. Q2.1 plain-photo passthrough
+  coded (Main filter = untouched, owner decision); emulator check passes, vivo check pending.

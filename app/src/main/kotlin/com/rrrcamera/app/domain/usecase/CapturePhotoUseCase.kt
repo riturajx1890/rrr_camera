@@ -12,6 +12,7 @@ import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.SuperResEngine
 import com.rrrcamera.app.profiles.BaseFilter
+import com.rrrcamera.app.profiles.main.MainProfile
 
 /**
  * [superResEngine] is nullable and tier-gated the same way NightDenoiser is
@@ -43,27 +44,36 @@ class CapturePhotoUseCase(
         val displayName = "RRR_${System.currentTimeMillis()}"
         val config = cameraRepository.config.value
         val activeSuperRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
+        // Main is the default "no look" choice: its 0.85 black-contrast tweak
+        // only flattened the camera's own rendering, so it gets the camera's
+        // JPEG unchanged (owner decision 2026-10-24).
+        val renderFilter = filter?.takeUnless { it.id == MainProfile.id }
+
+        // Nothing will touch the pixels: keep the camera's JPEG as it is.
+        // Decoding and re-encoding it lost detail, the colour profile and all
+        // HAL EXIF (image-quality plan Q2.1).
+        if (activeSuperRes == null && renderFilter == null) {
+            return cameraRepository.capturePendingPhotoPassthrough(displayName).getOrThrow()
+        }
 
         val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
         try {
-            if (activeSuperRes != null || filter != null) {
-                val exifOrientation = galleryRepository.readExifOrientation(uri)
-                var bitmap = galleryRepository.readPhotoBitmap(uri)
-                if (activeSuperRes != null) {
-                    stageOrNull("super-res") { activeSuperRes.upscale(bitmap) }?.let { upscaled ->
-                        bitmap.recycle()
-                        bitmap = upscaled
-                    }
+            val exifOrientation = galleryRepository.readExifOrientation(uri)
+            var bitmap = galleryRepository.readPhotoBitmap(uri)
+            if (activeSuperRes != null) {
+                stageOrNull("super-res") { activeSuperRes.upscale(bitmap) }?.let { upscaled ->
+                    bitmap.recycle()
+                    bitmap = upscaled
                 }
-                if (filter != null) {
-                    stageOrNull("filter ${filter.id}") { FilterRenderer.render(bitmap, filter.profile) }?.let { filtered ->
-                        if (filtered !== bitmap) bitmap.recycle()
-                        bitmap = filtered
-                    }
-                }
-                galleryRepository.overwritePhoto(uri, bitmap, exifOrientation, config.jpegQuality)
-                bitmap.recycle()
             }
+            if (renderFilter != null) {
+                stageOrNull("filter ${renderFilter.id}") { FilterRenderer.render(bitmap, renderFilter.profile) }?.let { filtered ->
+                    if (filtered !== bitmap) bitmap.recycle()
+                    bitmap = filtered
+                }
+            }
+            galleryRepository.overwritePhoto(uri, bitmap, exifOrientation, config.jpegQuality)
+            bitmap.recycle()
             return uri
         } catch (e: Throwable) {
             galleryRepository.discard(uri)

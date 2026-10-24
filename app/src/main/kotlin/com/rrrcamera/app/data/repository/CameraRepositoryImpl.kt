@@ -181,6 +181,10 @@ class CameraRepositoryImpl(
         }
     }
 
+    override suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri> = runCatching {
+        galleryRepository.createPendingPhotoFromJpeg(displayName, cameraEngine.captureStill())
+    }
+
     // Both video calls rebuild the capture session (TEMPLATE_RECORD and back),
     // dropping any AE/AF lock or manual focus — hence the generation bumps.
     override suspend fun startVideoRecording(): Result<Unit> = runCatching {
