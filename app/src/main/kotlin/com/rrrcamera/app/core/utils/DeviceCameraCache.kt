@@ -1,7 +1,9 @@
 package com.rrrcamera.app.core.utils
 
 import android.content.Context
+import android.os.Build
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraExtensionCharacteristics
 import android.hardware.camera2.CameraManager
 import android.util.Log
 import com.rrrcamera.app.camera.LensDetector
@@ -54,7 +56,36 @@ object DeviceCameraCache {
             }
         }.getOrNull()
 
+        cameraExtensions = probeExtensions(cameraManager)
+
         Log.d(TAG, "warmed: cameraCount=$cameraCount, backLenses=$backLenses")
+        Log.i(TAG, "camera extensions (vendor Night/HDR/Bokeh/Auto): $cameraExtensions")
         _warmed.value = true
+    }
+
+    /**
+     * Vendor processing each camera offers through Camera2 extensions
+     * (CameraExtensionCharacteristics, API 31+), by camera id — image-quality
+     * plan U-Ext.1. Empty below API 31 or when the phone exposes none.
+     */
+    var cameraExtensions: Map<String, List<String>> = emptyMap()
+        private set
+
+    private fun probeExtensions(manager: CameraManager): Map<String, List<String>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyMap()
+        return runCatching {
+            manager.cameraIdList.associateWith { id ->
+                manager.getCameraExtensionCharacteristics(id).supportedExtensions.map(::extensionName)
+            }.filterValues { it.isNotEmpty() }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun extensionName(extension: Int): String = when (extension) {
+        CameraExtensionCharacteristics.EXTENSION_AUTOMATIC -> "AUTOMATIC"
+        CameraExtensionCharacteristics.EXTENSION_BOKEH -> "BOKEH"
+        CameraExtensionCharacteristics.EXTENSION_HDR -> "HDR"
+        CameraExtensionCharacteristics.EXTENSION_NIGHT -> "NIGHT"
+        CameraExtensionCharacteristics.EXTENSION_FACE_RETOUCH -> "FACE_RETOUCH"
+        else -> "EXT_$extension"
     }
 }

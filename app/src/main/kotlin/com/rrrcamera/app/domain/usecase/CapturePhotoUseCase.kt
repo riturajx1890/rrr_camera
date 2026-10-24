@@ -1,6 +1,8 @@
 package com.rrrcamera.app.domain.usecase
 
+import android.graphics.Bitmap
 import android.net.Uri
+import com.rrrcamera.app.camera.CleanPhoto
 import com.rrrcamera.app.camera.FilterRenderer
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.camera.superResApplies
@@ -45,18 +47,20 @@ class CapturePhotoUseCase(
         val config = cameraRepository.config.value
         val activeSuperRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
         // Main is the default "no look" choice: its 0.85 black-contrast tweak
-        // only flattened the camera's own rendering, so it gets the camera's
-        // JPEG unchanged (owner decision 2026-10-24).
+        // only flattened the camera's own rendering (owner decision 2026-10-24).
         val renderFilter = filter?.takeUnless { it.id == MainProfile.id }
 
-        // Nothing will touch the pixels: keep the camera's JPEG as it is.
-        // Decoding and re-encoding it lost detail, the colour profile and all
-        // HAL EXIF (image-quality plan Q2.1).
+        // Every photo gets the clean-up (CleanPhoto: denoise + mid-tone lift)
+        // on the decoded frame, before its one encode — on the vivo the stock
+        // camera's photos were ~9× cleaner in the shadows and brighter, with
+        // the same real detail (owner decision 2026-10-24: single-frame
+        // denoise). The camera's EXIF is kept.
+        val clean: suspend (Bitmap) -> Bitmap = { photo -> stageOrNull("clean") { CleanPhoto.apply(photo) } ?: photo }
         if (activeSuperRes == null && renderFilter == null) {
-            return cameraRepository.capturePendingPhotoPassthrough(displayName).getOrThrow()
+            return cameraRepository.capturePendingPhoto(displayName, clean).getOrThrow()
         }
 
-        val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
+        val uri = cameraRepository.capturePendingPhoto(displayName, clean).getOrThrow()
         try {
             val exifOrientation = galleryRepository.readExifOrientation(uri)
             var bitmap = galleryRepository.readPhotoBitmap(uri)

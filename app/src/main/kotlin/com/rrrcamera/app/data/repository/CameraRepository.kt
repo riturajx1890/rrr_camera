@@ -1,5 +1,6 @@
 package com.rrrcamera.app.data.repository
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import com.rrrcamera.app.camera.RecordingEvent
@@ -32,8 +33,10 @@ interface CameraRepository {
      * Takes one still and writes it as a PENDING photo (not visible in any
      * gallery yet). The caller must publish or delete it — see
      * GalleryRepository.createPendingPhoto.
+     * [transform] runs on the decoded upright photo before its one encode
+     * (e.g. CleanPhoto); the camera EXIF is still copied.
      */
-    suspend fun capturePendingPhoto(displayName: String): Result<Uri>
+    suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)? = null): Result<Uri>
 
     /**
      * Same, but the camera's JPEG is saved exactly as the HAL produced it —

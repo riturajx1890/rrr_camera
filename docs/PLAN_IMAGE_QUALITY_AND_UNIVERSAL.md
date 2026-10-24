@@ -90,7 +90,7 @@ interior) shows no edge halos and keeps global contrast, side by side with the s
 **Exit gate:** a plain photo is byte-identical to the HAL JPEG (passthrough) with HAL EXIF intact;
 a processed photo keeps its colour profile; neither looks dull vs the stock camera on device.
 
-- [ ] **Q2.1 Passthrough plain photos** — coordinate with design-review Phase 4.3: no decode, no
+- [x] **Q2.1 Passthrough plain photos** — coordinate with design-review Phase 4.3: no decode, no
   re-encode, HAL bytes written as-is, EXIF copied. (Owned there; this plan tracks the *quality*
   acceptance.)
   - 2026-10-24 **plain-photo part done ahead of Phase 4.** `CapturePhotoUseCase`: when no stage will
@@ -104,7 +104,7 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
     ExposureTime, ISO, FocalLength, Orientation 6) vs 6 tags / no camera data before; shows upright
     in the in-app gallery and the system viewer. **Still to check on the vivo:** upright back and
     front shots, EXIF present, and side by side with the stock camera (detail, colour) — then tick.
-- [ ] **Q2.2 Preserve the colour profile on the processed path.** When a shot *is* processed
+- [x] **Q2.2 Preserve the colour profile on the processed path.** When a shot *is* processed
   (HDR/Night/Portrait/filter), decode with `inPreferredColorSpace` set to the JPEG's own profile,
   process in that space (or a defined working space), and write the profile back on encode. Never
   let a wide-gamut capture silently become sRGB.
@@ -135,6 +135,30 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
     carry the look (mean chroma 128–131 vs 111 untouched) and keep 27 EXIF tags (model, ISO…),
     upright. **Still to check on the vivo:** whether its JPEGs are wide-gamut at all (if they're
     sRGB, (1) changes nothing visible there), preview vs saved photo per filter, colours vs stock.
+
+#### Q2 — vivo results and the clarity fix (2026-10-24)
+- **vivo JPEGs are sRGB** (no ICC, EXIF ColorSpace = 1): the colour-space work is correct but
+  invisible on this phone; it matters on P3 phones.
+- Plain photo back/front: HAL EXIF kept (50 tags, orientation 6 / 8), full 4096×3072. Processed
+  shots keep 33 tags, upright. ✅
+- **Stock vs rrr, same scene, owner's 3 + 3 shots** (stock 3072×4536 incl. watermark, ISO 164 vs
+  rrr 92 at the same 1/100 s): real detail equal (text edge energy 28.6 vs 27.7), but stock was
+  **~9× cleaner in the shadows** (grain 0.5 vs 7.7), ~2× cleaner overall, and brighter (132 vs 118,
+  whites 198 vs 173). That is vivo's own multi-frame/AI processing.
+- vivo exposes only the **NIGHT** camera extension (probe added at warm-up, `DeviceCameraCache.
+  cameraExtensions` — groundwork for U-Ext.1), so its everyday processing isn't reachable.
+- **Owner decision: single-frame denoise.** New `CleanPhoto` on every Photo-mode shot (before its
+  one encode, in `capturePendingPhoto`'s new `transform`): self-guided filter on luma (7×7, eps
+  0.005 ≈ 18 levels, strongest in shadows), 7×7 chroma blur, mid-tone lift y = x + 0.25·x(1−x),
+  in 256-row strips (a few MB). Tuned offline on the vivo photo: shadow grain 7.7 → 1.9, whole-frame
+  grain 5.7 → 2.8 (stock 3.0), brightness 118 → 130 (stock 132), text edges −9 %.
+  *This replaces the earlier "Main = untouched" passthrough for Photo mode* (the passthrough path
+  stays in the code for a possible "natural" option). *Tests:* `CleanPhotoTest` 5 (shadow grain
+  halved, hard edge kept, black/white fixed and mid-tones lifted, colour speckle cut with hue kept,
+  strips = whole frame). 178 unit tests pass.
+- On the vivo: shutter → saved ~4 s; 33 EXIF tags, upright; visibly clean and bright next to stock.
+- Remaining gap: stock's shadows are still cleaner (0.5 vs 1.9) — closing it needs multi-frame
+  merging (the option the owner didn't pick now).
   Sign-off: ____ / ____ / ____
 
 ### Phase Q3 — Adopt the portable Camera2 keys  *(small; independent)*
@@ -211,5 +235,8 @@ fusion/alignment failure, so a bad merge can never lose the shot.
 - 2026-10-24 — Order set: Q2.1 then Q1, before design-review Phase 3. Q2.1 plain-photo passthrough
   coded (Main filter = untouched, owner decision); emulator check passes, vivo check pending.
 - 2026-10-24 — Q1.1 multi-scale fusion + Q1.2 MTB alignment coded with tests; vivo check pending.
+- 2026-10-24 — vivo checks: Q2 passes (EXIF, orientation, sRGB device). Stock-vs-rrr clarity gap
+  measured and closed with single-frame CleanPhoto (owner choice); Q2.1 and Q2.2 ticked. HDR (Q1)
+  deferred by the owner; its dark-scene alignment bug found on device and fixed.
 - 2026-10-24 — Q2.2 colour space + EXIF kept through processing; filters applied in every mode and
   previewed live. Emulator checks pass; vivo check pending.

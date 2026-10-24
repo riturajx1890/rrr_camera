@@ -1,5 +1,6 @@
 package com.rrrcamera.app.data.repository
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import com.rrrcamera.app.camera.CameraDevicePort
@@ -169,15 +170,18 @@ class CameraRepositoryImpl(
         cameraEngine.close()
     }
 
-    override suspend fun capturePendingPhoto(displayName: String): Result<Uri> = runCatching {
+    override suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
         val jpeg = cameraEngine.captureStill()
         // Decoded here on Default, not on the camera thread (doc 03 P6).
-        val bitmap = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
+        val decoded = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
             ?: error("Could not decode captured JPEG")
+        var bitmap = decoded
         try {
+            if (transform != null) bitmap = transform(decoded)
             galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality, exifSource = jpeg)
         } finally {
             bitmap.recycle()
+            if (decoded !== bitmap) decoded.recycle()
         }
     }
 
