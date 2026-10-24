@@ -152,6 +152,8 @@ a processed photo keeps its colour profile; neither looks dull vs the stock came
   0.005 ≈ 18 levels, strongest in shadows), 7×7 chroma blur, mid-tone lift y = x + 0.25·x(1−x),
   in 256-row strips (a few MB). Tuned offline on the vivo photo: shadow grain 7.7 → 1.9, whole-frame
   grain 5.7 → 2.8 (stock 3.0), brightness 118 → 130 (stock 132), text edges −9 %.
+  Then (owner: "make text ~27") a thresholded unsharp mask (0.15, threshold 0.01): text edges
+  25.3 → 27.1 (stock 28.6, unprocessed 27.7), shadow grain 1.9 → 2.3, whole-frame grain 3.2.
   *This replaces the earlier "Main = untouched" passthrough for Photo mode* (the passthrough path
   stays in the code for a possible "natural" option). *Tests:* `CleanPhotoTest` 5 (shadow grain
   halved, hard edge kept, black/white fixed and mid-tones lifted, colour speckle cut with hue kept,

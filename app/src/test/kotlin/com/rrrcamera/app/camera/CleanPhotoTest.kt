@@ -100,6 +100,22 @@ class CleanPhotoTest {
     }
 
     @Test
+    fun `sharpening steepens a soft edge without bringing the grain back`() {
+        val w = 96
+        val h = 64
+        // A 4-pixel ramp from 60 to 180 (a slightly soft text edge), light grain.
+        val before = noisy({ x, _ -> (60 + 30 * (x - w / 2 + 2)).coerceIn(60, 180) }, w, h, sigma = 2.0)
+        val plain = before.copyOf().also { CleanPhoto.applyPixels(it, w, h, tuning = CleanTuning(sharpenAmount = 0f)) }
+        val sharp = before.copyOf().also { CleanPhoto.applyPixels(it, w, h) }
+
+        fun step(p: IntArray) = mean(p, w, w / 2 + 1, w / 2 + 2, 8, 56) - mean(p, w, w / 2 - 2, w / 2 - 1, 8, 56)
+        assertTrue("edge step ${step(plain)} -> ${step(sharp)}", step(sharp) > step(plain))
+        val flatPlain = std(plain, w, 8, 36, 8, 56)
+        val flatSharp = std(sharp, w, 8, 36, 8, 56)
+        assertTrue("flat grain $flatPlain -> $flatSharp", flatSharp <= flatPlain * 1.3 + 0.5)
+    }
+
+    @Test
     fun `strip-by-strip result equals processing the whole frame at once`() {
         val w = 40
         val h = 70

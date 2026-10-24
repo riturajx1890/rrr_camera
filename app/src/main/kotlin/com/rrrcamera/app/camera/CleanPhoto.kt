@@ -24,6 +24,11 @@ private const val STRIP_ROWS = 256
  * - Denoise strength runs from [shadows] (dark) to [highlights] (bright):
  *   the grain is in the shadows.
  * - Mid-tone lift y = x + [lift]·x·(1−x): black and white stay fixed.
+ * - Sharpening: unsharp mask on the denoised luma, [sharpenAmount] of the
+ *   detail above a (2·[sharpenRadius]+1)² box blur; detail smaller than
+ *   [sharpenThreshold] (leftover grain) fades out instead of being boosted.
+ *   0.15 / 0.01 put text edge strength back at 27.1 (stock 28.6, denoise
+ *   alone 25.3) for shadow grain 1.9 → 2.3 — owner asked for ~27.
  */
 internal data class CleanTuning(
     val lumaRadius: Int = 3,
@@ -31,10 +36,13 @@ internal data class CleanTuning(
     val chromaRadius: Int = 3,
     val shadows: Float = 1.0f,
     val highlights: Float = 0.45f,
-    val lift: Float = 0.25f
+    val lift: Float = 0.25f,
+    val sharpenAmount: Float = 0.15f,
+    val sharpenRadius: Int = 1,
+    val sharpenThreshold: Float = 0.01f
 ) {
     /** Rows a strip must read beyond its own so its output matches the whole-frame result. */
-    val margin: Int get() = 2 * lumaRadius + chromaRadius
+    val margin: Int get() = maxOf(2 * lumaRadius + sharpenRadius, chromaRadius)
 }
 
 /**
@@ -96,13 +104,27 @@ object CleanPhoto {
         val smoothCb = boxBlur(cb, width, rows, t.chromaRadius)
         val smoothCr = boxBlur(cr, width, rows, t.chromaRadius)
 
+        // Denoised luma, then a thresholded unsharp mask on it: detail below
+        // the threshold (what's left of the grain) is faded out, real edges
+        // get their crispness back.
+        val denoised = FloatArray(n) { i ->
+            val original = luma[i]
+            val strength = t.highlights + (t.shadows - t.highlights) * (1f - original).coerceIn(0f, 1f)
+            original + (smoothLuma[i] - original) * strength
+        }
+        val blurred = if (t.sharpenAmount > 0f) boxBlur(denoised, width, rows, t.sharpenRadius) else denoised
+
         val out = IntArray((y1 - y0) * width)
         for (y in y0 until y1) {
             for (x in 0 until width) {
                 val i = (y - top) * width + x
-                val original = luma[i]
-                val strength = t.highlights + (t.shadows - t.highlights) * (1f - original).coerceIn(0f, 1f)
-                var yv = original + (smoothLuma[i] - original) * strength
+                var yv = denoised[i]
+                if (t.sharpenAmount > 0f) {
+                    val detail = yv - blurred[i]
+                    val magnitude = kotlin.math.abs(detail)
+                    val kept = if (magnitude >= t.sharpenThreshold) detail else detail * (magnitude / t.sharpenThreshold)
+                    yv += t.sharpenAmount * kept
+                }
                 yv += t.lift * yv * (1f - yv)
                 val cbv = smoothCb[i]
                 val crv = smoothCr[i]
