@@ -35,8 +35,10 @@ data class Desired(
     val visible: Boolean = false,
     val surface: SurfaceToken? = null,
     val config: SessionConfig? = null,
-    /** A capture or a recording is running: don't tear the session down under it. */
-    val busy: Boolean = false
+    /** A photo capture is running: don't tear the session down under it. */
+    val busy: Boolean = false,
+    /** A video is recording: a lens/mode change waits, but leaving the app stops and saves it at once. */
+    val recording: Boolean = false
 ) {
     val wantsOpen: Boolean get() = visible && surface != null && config != null
 }
@@ -60,6 +62,7 @@ sealed interface SessionEvent {
     data class Surface(val token: SurfaceToken?) : SessionEvent
     data class Config(val config: SessionConfig) : SessionEvent
     data class Busy(val busy: Boolean) : SessionEvent
+    data class Recording(val recording: Boolean) : SessionEvent
     data object RetryRequested : SessionEvent
     data class CameraAvailable(val cameraId: String) : SessionEvent
 
@@ -98,7 +101,9 @@ data class SessionState(
     /** Surfaces no longer wanted; released once no session uses them (doc 02 §3.6). */
     val retired: List<SurfaceToken> = emptyList(),
     /** The gen of the session currently (or last) using the camera, for tagging device events. */
-    val currentGen: Int = 0
+    val currentGen: Int = 0,
+    /** The session was lost: close it (saving any recording), then wait as Interrupted. */
+    val interruptOnClose: Boolean = false
 )
 
 object SessionMachine {
@@ -119,6 +124,7 @@ object SessionMachine {
             state.copy(desired = state.desired.copy(surface = event.token), retired = retired)
         }
         is SessionEvent.Config -> state.copy(desired = state.desired.copy(config = event.config))
+        is SessionEvent.Recording -> state.copy(desired = state.desired.copy(recording = event.recording))
         is SessionEvent.Busy -> if (event.busy) {
             state.copy(desired = state.desired.copy(busy = true))
         } else {
@@ -128,8 +134,12 @@ object SessionMachine {
             val phase = state.phase
             if (phase is Phase.Failed && phase.retryable) state.copy(phase = Phase.Closed, attempts = 0) else state
         }
-        is SessionEvent.CameraAvailable ->
-            if (state.phase is Phase.Interrupted) state.copy(phase = Phase.Closed, attempts = 0) else state
+        is SessionEvent.CameraAvailable -> when {
+            state.phase is Phase.Interrupted -> state.copy(phase = Phase.Closed, attempts = 0)
+            // Free again before the cleanup close finished: reopen straight after it.
+            state.interruptOnClose && state.phase is Phase.Closing -> state.copy(interruptOnClose = false)
+            else -> state
+        }
 
         is SessionEvent.Opened -> {
             val phase = state.phase
@@ -139,15 +149,20 @@ object SessionMachine {
         }
         is SessionEvent.OpenFailed -> {
             val phase = state.phase
-            if (phase is Phase.Opening && phase.gen == event.gen) state.copy(inFlight = null).afterFailure(event.failure) else state
+            if (phase is Phase.Opening && phase.gen == event.gen) state.copy(inFlight = null, interruptOnClose = false).afterFailure(event.failure) else state
         }
         is SessionEvent.Closed -> {
             val phase = state.phase
-            if (phase is Phase.Closing && phase.gen == event.gen) state.copy(phase = Phase.Closed, inFlight = null) else state
+            if (phase is Phase.Closing && phase.gen == event.gen) {
+                val next = if (state.interruptOnClose) Phase.Interrupted(CameraFailure.IN_USE) else Phase.Closed
+                state.copy(phase = next, inFlight = null, interruptOnClose = false)
+            } else state
         }
+        // A loss during an open arrives as OpenFailed; this one is a session that is open (or is
+        // about to be reported open). It is closed first, then the machine waits as Interrupted.
         is SessionEvent.Disconnected -> when (val phase = state.phase) {
-            is Phase.Active -> if (phase.gen == event.gen) state.copy(phase = Phase.Interrupted(CameraFailure.IN_USE), graceToken = null) else state
-            is Phase.Opening -> if (phase.gen == event.gen) state.copy(phase = Phase.Interrupted(CameraFailure.IN_USE), inFlight = null) else state
+            is Phase.Active -> if (phase.gen == event.gen) state.copy(interruptOnClose = true) else state
+            is Phase.Opening -> if (phase.gen == event.gen) state.copy(interruptOnClose = true) else state
             else -> state
         }
         is SessionEvent.RetryTimerFired -> {
@@ -170,10 +185,17 @@ object SessionMachine {
             is Phase.Active -> {
                 val matches = desired.wantsOpen && desired.config == phase.config && desired.surface?.id == phase.surfaceId
                 when {
+                    state.interruptOnClose -> SessionEffect.Close(phase.gen)
                     matches -> null
-                    // Don't pull the camera from under a capture: wait up to the
-                    // grace period, then close anyway (the engine aborts it safely).
-                    desired.busy && !state.graceExpired ->
+                    // A new lens, mode or surface waits for a running capture or
+                    // recording to end: the old surface stays alive until then.
+                    (desired.busy || desired.recording) && desired.wantsOpen -> null
+                    // Leaving the screen mid-photo: wait up to the grace period, then
+                    // close anyway (the engine aborts the capture safely). A recording
+                    // gets no grace: leaving stops and saves it straight away, and
+                    // streaming on after the preview's window is gone hung the
+                    // emulator's camera HAL in close().
+                    desired.busy && !desired.recording && !state.graceExpired ->
                         if (state.graceToken == null) SessionEffect.ScheduleBusyGrace(state.nextToken, BUSY_GRACE_MS) else null
                     // A new config or surface: open() replaces the session on the device.
                     desired.wantsOpen -> open(state)
@@ -216,7 +238,7 @@ object SessionMachine {
         state.copy(retired = state.retired.filterNot { token -> released.any { it === token } })
 
     /** What the screen shows (doc 02 §3.5). */
-    fun uiStatus(state: SessionState): CameraUiStatus = when (val phase = state.phase) {
+    fun uiStatus(state: SessionState): CameraUiStatus = if (state.interruptOnClose) CameraUiStatus.Interrupted else when (val phase = state.phase) {
         is Phase.Active -> {
             val desired = state.desired
             if (desired.config == phase.config && desired.surface?.id == phase.surfaceId) CameraUiStatus.Ready else CameraUiStatus.Starting

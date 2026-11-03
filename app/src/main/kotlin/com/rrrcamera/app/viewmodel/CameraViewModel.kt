@@ -3,10 +3,12 @@ package com.rrrcamera.app.viewmodel
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
-import android.graphics.SurfaceTexture
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rrrcamera.app.camera.session.CameraSessionController
+import com.rrrcamera.app.camera.session.CameraUiStatus
 import com.rrrcamera.app.data.model.AppSettings
+import com.rrrcamera.app.data.model.SurfaceToken
 import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.SessionConfig
 import com.rrrcamera.app.data.model.CaptureMode
@@ -26,14 +28,11 @@ import com.rrrcamera.app.domain.usecase.DetectSceneUseCase
 import com.rrrcamera.app.domain.usecase.SwitchLensUseCase
 import com.rrrcamera.app.profiles.BaseFilter
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,6 +44,7 @@ private const val CAPTURE_FAILED_MESSAGE = "Photo couldn't be saved — try agai
 
 class CameraViewModel(
     private val cameraRepository: CameraRepository,
+    private val cameraSession: CameraSessionController,
     private val capturePhotoUseCase: CapturePhotoUseCase,
     private val captureHdrUseCase: CaptureHdrUseCase,
     private val capturePortraitUseCase: CapturePortraitUseCase,
@@ -233,100 +233,25 @@ class CameraViewModel(
         }
     }
 
-    // Drives the lens-switch fade-to-black overlay — false while a
-    // (re)open is in flight (initial open, lens flip, or a zoom crossing
-    // into a different physical lens), true once frames are flowing again.
-    // Matches the reference app's CameraState.initializing/ready distinction.
-    // Only the latest open may set ready/failed — see CameraOpenTracker.
-    private val openTracker = CameraOpenTracker()
-    private val _cameraOpenState = MutableStateFlow(CameraOpenState.OPENING)
-    val isCameraReady: StateFlow<Boolean> = _cameraOpenState
-        .map { it == CameraOpenState.READY }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val cameraOpenFailed: StateFlow<Boolean> = _cameraOpenState
-        .map { it == CameraOpenState.FAILED }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    // Opening and closing belong to CameraSessionController (design doc 02);
+    // the screen only reports facts to it and shows its status: black while
+    // the camera (re)opens, "in use by another app", or tap to retry.
+    val cameraStatus: StateFlow<CameraUiStatus> = cameraSession.status
 
-    // Last startCamera arguments, so the "tap to retry" overlay can reopen
-    // without Viewfinder re-running its LaunchedEffect.
-    private var lastOpenArgs: Triple<SurfaceTexture, Int, Int>? = null
+    /** The camera screen became visible (ON_START) or not (ON_STOP / left). */
+    fun setCameraVisible(visible: Boolean) = cameraSession.setVisible(visible)
 
-    // The open in flight, if any. A newer open or a pause cancels it, so
-    // three quick lens crossings don't queue three full opens behind the
-    // engine's lifecycle lock — only the latest one runs.
-    private var openJob: Job? = null
-
-    fun startCamera(surfaceTexture: SurfaceTexture, previewWidth: Int, previewHeight: Int) {
-        lastOpenArgs = Triple(surfaceTexture, previewWidth, previewHeight)
-        val generation = openTracker.begin()
-        _cameraOpenState.value = openTracker.state
-        openJob?.cancel()
-        openJob = viewModelScope.launch {
-            try {
-                cameraRepository.bindPreview(surfaceTexture, previewWidth, previewHeight)
-                Log.d(TAG, "startCamera: opened ok, mode=${cameraRepository.config.value.mode}")
-                openTracker.succeeded(generation)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.e(TAG, "startCamera: failed to open camera", e)
-                openTracker.failed(generation)
-            }
-            _cameraOpenState.value = openTracker.state
-        }
-    }
+    /** The preview surface, or null once destroyed. The controller releases it after the camera stops using it. */
+    fun setPreviewSurface(token: SurfaceToken?) = cameraSession.setSurface(token)
 
     fun retryCamera() {
-        val (texture, width, height) = lastOpenArgs ?: return
         Log.d(TAG, "retryCamera")
-        startCamera(texture, width, height)
-    }
-
-    /**
-     * Closes the camera device — call on the app backgrounding. Raw Camera2
-     * has no CameraX-style automatic lifecycle binding, so Viewfinder's own
-     * lifecycle observer calls this explicitly now. Returns at once; the close
-     * (which first saves any recording) runs on the camera thread, never Main.
-     */
-    fun pauseCamera() {
-        closeCamera()
-    }
-
-    /**
-     * The TextureView's SurfaceTexture is going away. It is released only
-     * after the camera has closed: releasing a surface a session still
-     * targets gives HAL errors on some devices (design doc 02 §3.6).
-     */
-    fun releaseSurface(surfaceTexture: SurfaceTexture) {
-        if (lastOpenArgs?.first === surfaceTexture) lastOpenArgs = null
-        closeCamera { surfaceTexture.release() }
-    }
-
-    private fun closeCamera(afterClose: () -> Unit = {}) {
-        openJob?.cancel()
-        openJob = null
-        openTracker.invalidate()
-        _cameraOpenState.value = openTracker.state
-        viewModelScope.launch(NonCancellable) {
-            cameraRepository.pauseCamera()
-            afterClose()
-        }
+        cameraSession.retry()
     }
 
     init {
-        // Another app (or a device error) took an open camera. Before, this
-        // was dropped and the UI stayed "ready" on a frozen frame. Close
-        // (saving any recording) and show "tap to retry".
-        viewModelScope.launch {
-            cameraRepository.disconnects.drop(1).collect {
-                Log.w(TAG, "camera disconnected")
-                val generation = openTracker.begin()
-                openTracker.failed(generation)
-                _cameraOpenState.value = openTracker.state
-                openJob?.cancel()
-                cameraRepository.pauseCamera()
-            }
-        }
+        // A capture running keeps the session up (a lens change waits for it).
+        viewModelScope.launch { _isCapturing.collect { cameraSession.setCaptureBusy(it) } }
     }
 
     fun flipCamera() {

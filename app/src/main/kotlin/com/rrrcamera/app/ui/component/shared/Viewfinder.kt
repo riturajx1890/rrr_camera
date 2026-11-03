@@ -50,54 +50,36 @@ fun Viewfinder(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val config by cameraViewModel.config.collectAsStateWithLifecycle()
-    val sessionConfig by cameraViewModel.sessionConfig.collectAsStateWithLifecycle()
 
-    // One token per SurfaceTexture instance (design doc 02 §3.6). A size
-    // change keeps the token: Video's 16:9 frame resizes the view right after
-    // the mode change that already reopens, and a new token there would
-    // open the camera twice per Photo↔Video switch.
-    var surfaceToken by remember { mutableStateOf<SurfaceToken?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    // Bumped on ON_RESUME to force the camera-(re)open LaunchedEffect below
-    // to re-run even though none of its other keys changed — raw Camera2 has
-    // no CameraX-style automatic lifecycle binding, so pause/resume across a
-    // backgrounding is now this composable's own responsibility.
-    var resumeTrigger by remember { mutableIntStateOf(0) }
 
+    // This view only reports facts — the surface and whether the screen is
+    // visible; CameraSessionController decides when to open and close
+    // (design doc 02). One token per SurfaceTexture instance (§3.6): a size
+    // change keeps the token, so Video's 16:9 resize right after the mode
+    // change doesn't open the camera a second time.
     val textureView = remember {
         TextureView(context).apply {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                     viewSize = IntSize(width, height)
-                    surfaceToken = SurfaceToken(st, width, height)
+                    cameraViewModel.setPreviewSurface(SurfaceToken(st, width, height))
                 }
 
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
                     viewSize = IntSize(width, height)
                 }
 
-                // false = we release it, not the TextureView: only after the
-                // camera session that draws into it has closed (design doc 02 §3.6).
+                // false = the controller releases it, not the TextureView: only
+                // after the camera session that draws into it has closed (§3.6).
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                    surfaceToken = null
-                    cameraViewModel.releaseSurface(st)
+                    cameraViewModel.setPreviewSurface(null)
                     return false
                 }
 
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
             }
         }
-    }
-
-    // The camera (re)opens when the session it needs changes or the surface
-    // is replaced — nothing else (design doc 01 §4.2). SessionConfig is
-    // derived from what the user asked for only, so what an open reports
-    // can't re-key this (that reopened the camera twice at cold start), and
-    // controls like JPEG quality, flash or EV never reach it.
-    LaunchedEffect(lifecycleOwner, surfaceToken, resumeTrigger, sessionConfig) {
-        val token = surfaceToken ?: return@LaunchedEffect
-        if (viewSize.width == 0 || viewSize.height == 0) return@LaunchedEffect
-        cameraViewModel.startCamera(token.surfaceTexture, viewSize.width, viewSize.height)
     }
 
     LaunchedEffect(viewSize, config.sensorOrientation, config.previewBufferWidth, config.previewBufferHeight, config.lens) {
@@ -114,29 +96,20 @@ fun Viewfinder(
         )
     }
 
+    // Visible means started, not resumed (doc 02 §3.4): in split screen the
+    // app that isn't focused is paused but still on screen, and keeps its preview.
     DisposableEffect(lifecycleOwner) {
-        // Only a resume that follows a pause reopens. The first ON_RESUME
-        // arrives just after the first open has started, and bumping the
-        // trigger then cancelled that open and started a second one (cold
-        // start opened the camera twice).
-        var paused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
-                    paused = true
-                    cameraViewModel.pauseCamera()
-                }
-                Lifecycle.Event.ON_RESUME -> if (paused) {
-                    paused = false
-                    resumeTrigger++
-                }
+                Lifecycle.Event.ON_START -> cameraViewModel.setCameraVisible(true)
+                Lifecycle.Event.ON_STOP -> cameraViewModel.setCameraVisible(false)
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            cameraViewModel.pauseCamera()
+            cameraViewModel.setCameraVisible(false)
         }
     }
 

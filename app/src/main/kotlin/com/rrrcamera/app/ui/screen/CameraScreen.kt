@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rrrcamera.app.camera.session.CameraFailure
+import com.rrrcamera.app.camera.session.CameraUiStatus
 import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.domain.usecase.isLook
 import com.rrrcamera.app.ui.component.night.NightExposureBar
@@ -116,8 +118,7 @@ fun CameraScreen(
     val isFocusLocked by cameraViewModel.isFocusLocked.collectAsStateWithLifecycle()
     val isManualFocus by cameraViewModel.isManualFocus.collectAsStateWithLifecycle()
     val focusDistance by cameraViewModel.focusDistance.collectAsStateWithLifecycle()
-    val isCameraReady by cameraViewModel.isCameraReady.collectAsStateWithLifecycle()
-    val cameraOpenFailed by cameraViewModel.cameraOpenFailed.collectAsStateWithLifecycle()
+    val cameraStatus by cameraViewModel.cameraStatus.collectAsStateWithLifecycle()
     val captureError by cameraViewModel.captureError.collectAsStateWithLifecycle()
     val recordingError by videoViewModel.recordingError.collectAsStateWithLifecycle()
     // Flip, mode switch and gallery would tear the session down mid-shot or mid-recording.
@@ -253,8 +254,7 @@ fun CameraScreen(
                         isManualFocus = isManualFocus,
                         focusDistance = focusDistance,
                         isExposureSliderOpen = isExposureSliderOpen,
-                        isCameraReady = isCameraReady,
-                        cameraOpenFailed = cameraOpenFailed,
+                        cameraStatus = cameraStatus,
                         onRetryCamera = cameraViewModel::retryCamera,
                         errorMessage = captureError ?: recordingError,
                         onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
@@ -412,8 +412,7 @@ fun CameraScreen(
                 isManualFocus = isManualFocus,
                 focusDistance = focusDistance,
                 isExposureSliderOpen = isExposureSliderOpen,
-                isCameraReady = isCameraReady,
-                cameraOpenFailed = cameraOpenFailed,
+                cameraStatus = cameraStatus,
                 onRetryCamera = cameraViewModel::retryCamera,
                 errorMessage = captureError ?: recordingError,
                 onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
@@ -509,8 +508,7 @@ private fun BoxScope.ViewfinderOverlayContent(
     isManualFocus: Boolean,
     focusDistance: Float,
     isExposureSliderOpen: Boolean,
-    isCameraReady: Boolean,
-    cameraOpenFailed: Boolean,
+    cameraStatus: CameraUiStatus,
     onRetryCamera: () -> Unit,
     /** Last capture/recording failure, shown until tapped away — it's durable state, so it isn't lost if it happened while nobody was looking. */
     errorMessage: String?,
@@ -618,22 +616,32 @@ private fun BoxScope.ViewfinderOverlayContent(
         }
     }
 
-    if (!isCameraReady) {
+    if (cameraStatus != CameraUiStatus.Ready) {
+        val canRetry = cameraStatus is CameraUiStatus.Failed && cameraStatus.canRetry
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .then(if (cameraOpenFailed) Modifier.clickable(onClick = onRetryCamera) else Modifier),
+                .then(if (canRetry) Modifier.clickable(onClick = onRetryCamera) else Modifier),
             contentAlignment = Alignment.Center
         ) {
-            if (cameraOpenFailed) {
-                Text(
-                    text = "Camera unavailable — tap to retry",
-                    color = Color.White,
-                    style = CameraText.body
-                )
+            cameraStatusMessage(cameraStatus)?.let { message ->
+                Text(text = message, color = Color.White, style = CameraText.body)
             }
         }
+    }
+}
+
+/** The overlay text (doc 02 §3.5); none while the camera is just starting. */
+private fun cameraStatusMessage(status: CameraUiStatus): String? = when (status) {
+    CameraUiStatus.Starting, CameraUiStatus.Ready -> null
+    // Comes back on its own once the other app lets go.
+    CameraUiStatus.Interrupted -> "Camera in use by another app"
+    is CameraUiStatus.Failed -> when {
+        status.failure == CameraFailure.DISABLED -> "Camera disabled by device policy"
+        status.failure == CameraFailure.PERMISSION -> "Camera permission needed"
+        status.canRetry -> "Camera unavailable — tap to retry"
+        else -> "Camera unavailable"
     }
 }
 

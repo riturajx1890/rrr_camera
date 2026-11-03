@@ -3,6 +3,8 @@ package com.rrrcamera.app
 import android.content.Context
 import android.util.Log
 import com.rrrcamera.app.camera.CameraEngine
+import com.rrrcamera.app.camera.session.CameraSessionController
+import com.rrrcamera.app.camera.session.cameraAvailability
 import com.rrrcamera.app.data.datasource.LocationSource
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.core.utils.DeviceCapability
@@ -56,6 +58,16 @@ class AppContainer(context: Context) {
             cameraEngine, galleryRepository, settingsRepository, appScope,
             location = locationSource::current,
             refreshLocation = locationSource::refresh
+        )
+    }
+
+    // Opens and closes the camera for every screen (design doc 02). On Main:
+    // the repository's state is Main-confined.
+    val cameraSession by lazy {
+        CameraSessionController(
+            cameraRepository,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            cameraAvailable = cameraAvailability(appContext)
         )
     }
 

@@ -201,9 +201,17 @@ engine" gate is already true by accident (see evidence); the container makes it 
 ### Phase 3 — Session controller (doc 02)
 **Exit gate:** doc 02 §5 JVM race cases 1–7 pass; device checks 02 §5.1–6 pass.
 
-- [ ] 3.1 `reduce` + `reconcile` with the desired/actual invariant, absorbing `CameraOpenTracker` and its tests.
-- [ ] 3.2 App-scoped controller replaces the Viewfinder effect, `resumeTrigger`, `sessionGeneration`.
-- [ ] 3.3 Error policy + `AvailabilityCallback` (L5); `ON_STOP` visibility (L9); `Interrupted` UI.
+- [x] 3.1 `reduce` + `reconcile` with the desired/actual invariant, absorbing `CameraOpenTracker` and its tests.
+- [x] 3.2 App-scoped controller replaces the Viewfinder effect, `resumeTrigger`, the tracker and the ViewModel's open/close plumbing (`sessionGeneration` stays: it only resets the focus UI).
+- [x] 3.3 Error policy + `AvailabilityCallback` (L5); `ON_STOP` visibility (L9); `Interrupted` UI.
+
+#### Phase 3 — results (2026-11-04, API 28 emulator)
+- JVM: `SessionMachineTest` (20, incl. race cases 1–7) + `CameraSessionControllerTest` (8, real repository + `FakeCameraDevice`, virtual time). 213 unit tests pass, lint 0 errors.
+- Cold start: **one** open. Home → return: one close, one open. Flip ×10: 10 opens, no errors, ends on the right lens.
+- Another camera app takes the camera: engine reports the loss → clean close → reopen hits `CAMERA_IN_USE` → 300 ms backoff → retry (seen in the log). Full recovery-on-release and split screen not run (owner: split screen not needed).
+- Record → Home → return: **found and fixed** — the 2 s busy grace kept streaming after the preview's window was gone, the emulator HAL hung in `CameraDevice.close()` and the app was killed (FinalizerWatchdog). Owner's rule: leaving while recording stops and saves it at once. Now: recording → no grace (close saves the clip); a photo capture still gets ≤ 2 s; a lens/mode change waits for either to end. Re-run: clip saved, preview back, app alive.
+- Changes from the plan: a lost session is closed (saving any recording) before showing Interrupted; recording and capture are separate inputs.
+- Open: the photo-capture grace has the same HAL risk in theory (short, rare; Phase 4 moves captures off the session). vivo run later.
 
 #### Phase 3 — 5W + H (2026-11-04)
 | | |

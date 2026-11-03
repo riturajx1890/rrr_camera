@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
                     val captureHdrUseCase = CaptureHdrUseCase(cameraRepository, galleryRepository)
                     CameraViewModel(
                         cameraRepository,
+                        cameraSession,
                         capturePhotoUseCase,
                         captureHdrUseCase,
                         CapturePortraitUseCase(cameraRepository, galleryRepository, segmentationEngine, depthEstimator),

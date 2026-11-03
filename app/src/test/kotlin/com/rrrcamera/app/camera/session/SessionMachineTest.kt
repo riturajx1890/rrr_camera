@@ -161,6 +161,8 @@ class SessionMachineTest {
         val gen = d.lastOpen().gen
         d.send(SessionEvent.Opened(gen))
         d.send(SessionEvent.Disconnected(gen)) // another app took it
+        assertEquals(SessionEffect.Close(gen), d.effects.last()) // cleanup first (saves a recording)
+        d.send(SessionEvent.Closed(gen))
         assertEquals(CameraUiStatus.Interrupted, SessionMachine.uiStatus(d.state))
         d.send(SessionEvent.Visibility(false))
         d.send(SessionEvent.CameraAvailable("0"))
@@ -195,6 +197,50 @@ class SessionMachineTest {
         assertTrue("no close while busy", d.closes.isEmpty())
         d.send(SessionEvent.BusyGraceExpired(grace.token))
         assertEquals(SessionEffect.Close(gen), d.effects.last())
+    }
+
+    @Test
+    fun `a lens or mode change waits for a recording however long it runs`() {
+        val d = started(config("A"))
+        d.send(SessionEvent.Opened(d.lastOpen().gen))
+        d.send(SessionEvent.Recording(true))
+        d.send(SessionEvent.Config(config("B")))
+        assertTrue("no grace timer for a config change", d.effects.none { it is SessionEffect.ScheduleBusyGrace })
+        assertEquals(1, d.opens.size)
+        d.send(SessionEvent.Recording(false))
+        assertEquals(config("B"), d.lastOpen().config)
+    }
+
+    @Test
+    fun `leaving while recording closes at once, with no grace`() {
+        val d = started()
+        val gen = d.lastOpen().gen
+        d.send(SessionEvent.Opened(gen))
+        d.send(SessionEvent.Recording(true))
+        d.send(SessionEvent.Visibility(false))
+        assertEquals(SessionEffect.Close(gen), d.effects.last())
+        assertTrue(d.effects.none { it is SessionEffect.ScheduleBusyGrace })
+    }
+
+    @Test
+    fun `a disconnect while busy still closes at once`() {
+        val d = started()
+        val gen = d.lastOpen().gen
+        d.send(SessionEvent.Opened(gen))
+        d.send(SessionEvent.Busy(true))
+        d.send(SessionEvent.Disconnected(gen))
+        assertEquals(SessionEffect.Close(gen), d.effects.last())
+    }
+
+    @Test
+    fun `a stale disconnect from an older session changes nothing`() {
+        val d = started()
+        val first = d.lastOpen().gen
+        d.send(SessionEvent.Opened(first))
+        d.send(SessionEvent.Config(config("4")))
+        d.send(SessionEvent.Opened(d.lastOpen().gen))
+        d.send(SessionEvent.Disconnected(first))
+        assertEquals(CameraUiStatus.Ready, SessionMachine.uiStatus(d.state))
     }
 
     @Test

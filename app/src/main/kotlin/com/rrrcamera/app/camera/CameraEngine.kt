@@ -48,6 +48,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.rrrcamera.app.camera.session.CameraFailure
+import com.rrrcamera.app.camera.session.CameraOpenException
+import com.rrrcamera.app.camera.session.stateCallbackFailure
 
 private const val TAG = "CameraEngine"
 private const val MAX_JPEG_PIXELS = 16_000_000L
@@ -220,7 +223,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             try {
                 withTimeoutOrNull(OPEN_TIMEOUT_MS) {
                     openOnCameraThread(cameraId, mode, flashMode, jpegQuality, videoFps, stabilizationEnabled, surfaceTexture)
-                } ?: error("Camera open timed out")
+                } ?: throw CameraOpenException(CameraFailure.DEVICE, "Camera open timed out")
             } catch (e: Throwable) {
                 // Cancelled, timed out or failed: nothing half-open may survive.
                 closeInternal()
@@ -314,7 +317,11 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                         cameraDevice = camera
                         val finish = { result: Result<CameraOpenInfo> ->
-                            if (continuation.isActive) continuation.resumeWith(result)
+                            val error = result.exceptionOrNull()
+                            val typed = if (error is SessionConfigurationException) {
+                                Result.failure(CameraOpenException(CameraFailure.CONFIGURE, error.message ?: "configure failed", error))
+                            } else result
+                            if (continuation.isActive) continuation.resumeWith(typed)
                         }
                         beginPreviewSession(camera, surface, reader, mode, videoFps, stabilizationEnabled, myGeneration) { result ->
                             // U-Frag.2: a HAL that can't run this JPEG size next to the
@@ -333,12 +340,13 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                     }
 
+                    // Typed, so the session controller can tell "another app has it" from a fault.
                     override fun onDisconnected(camera: CameraDevice) {
-                        onDeviceLost(camera, myGeneration, IllegalStateException("Camera disconnected"))
+                        onDeviceLost(camera, myGeneration, CameraOpenException(CameraFailure.IN_USE, "Camera disconnected"))
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
-                        onDeviceLost(camera, myGeneration, IllegalStateException("Camera error $error"))
+                        onDeviceLost(camera, myGeneration, CameraOpenException(stateCallbackFailure(error), "Camera error $error"))
                     }
 
                     private fun onDeviceLost(camera: CameraDevice, generation: Int, error: Exception) {
