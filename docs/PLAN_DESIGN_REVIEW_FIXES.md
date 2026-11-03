@@ -205,6 +205,24 @@ engine" gate is already true by accident (see evidence); the container makes it 
 - [ ] 3.2 App-scoped controller replaces the Viewfinder effect, `resumeTrigger`, `sessionGeneration`.
 - [ ] 3.3 Error policy + `AvailabilityCallback` (L5); `ON_STOP` visibility (L9); `Interrupted` UI.
 
+#### Phase 3 — 5W + H (2026-11-04)
+| | |
+|---|---|
+| **What** | The camera lifecycle becomes one state machine (`CameraSessionController`): inputs set *desired* (visible, surface, session config, retry), completions set *actual*, and after every event `reconcile` picks at most one effect. Replaces the Viewfinder `LaunchedEffect` + `resumeTrigger`, `CameraOpenTracker`, and the ViewModel's open/close plumbing |
+| **Why** | Today the lifecycle is a side effect of recomposition; races are patched by three generation counters. Open bugs this fixes: L4 (camera taken by another app → frozen/"failed" until a tap), L5 (`CAMERA_IN_USE` on return from another camera app → "tap to retry" instead of a short auto-retry), L9 (split screen: losing focus closes the camera, preview goes black) |
+| **Where** | new `camera/session/` (pure reducer + controller), `AppContainer`, `CameraEngine` (typed open errors, availability callback), `CameraRepositoryImpl` (effect runner), `CameraViewModel`, `Viewfinder`, `CameraScreen` overlay |
+| **Who / How (done)** | Gate above. Device checks run on the **emulator** (owner: "test on the dummy phone") — API 28 `rrr_api28` has a second camera app (`com.android.camera2`) for the "camera in use" cases; vivo later |
+
+#### Phase 3 — plan
+- **3.1 Pure state machine** (`SessionMachine.kt`): `Desired`, `Phase` (Closed / Opening / Active(Idle·Busy) / Closing / Interrupted / Backoff / Failed), `reduce(state, event)`, `reconcile(state): Effect?` exactly as doc 02 §3.1–3.3, generations owned here; stale completions dropped. `CameraOpenTracker` + its tests absorbed (ported cases first).
+  *Tests:* table tests for every reconcile row + error-policy row; doc 02 §5 race cases 1–6 on the pure machine; case 7 as "no Close while busy".
+- **3.2 Controller** (`CameraSessionController`, app-scoped): one `Channel<Event>` consumer; effects run through the repository (`bindPreview` / `pauseCamera`) and post completions back. Viewfinder only reports `SurfaceToken` / `Lost` and visibility; `resumeTrigger`, `CameraOpenTracker`, the ViewModel's `openJob` go away. Recording and captures stay where they are (Phase 4 moves captures): the controller treats "capturing or recording" as **Busy** and won't tear the session down until it ends (capture: ≤ 2 s grace, then close — the engine's capture timeout/abort from Phase 1.3 makes that safe; recording: `close()` already finalises the clip first, Phase 1.4). Surface release after the session closes moves into the controller (doc 02 §3.6).
+  *Tests:* `CameraSessionControllerTest` against `FakeCameraDevice` + virtual time: race cases 1–7 end to end.
+- **3.3 Errors + visibility**: engine reports typed open errors (in use / max in use / disabled / device / service) and `onDisconnected`; policy per doc 02 §3.3 (Backoff 300 ms → 1 s → `Interrupted` + `CameraManager.AvailabilityCallback` → reopen on `onCameraAvailable`; device/service: one retry then "tap to retry"; disabled: not retryable). Visibility from `ON_START`/`ON_STOP` (L9). UI: `CameraUiStatus` (Starting / Ready / Interrupted("Camera in use by another app") / Failed(canRetry)), mapped purely in the ViewModel and tested.
+  *Device (emulator):* 02 §5.1 cold start one open; §5.2 record → Home → return; §5.4 other camera app takes the camera → "in use" → recovers without a tap; §5.5 flip 10×; split screen keeps the preview (L9).
+
+**Production risk:** this replaces the whole open/close path — a wrong reconcile row means a black preview or a camera that never closes (battery). Mitigation: every row is a unit test; the engine's own generation guard stays as an inner safety net; one commit per step, each revertable. **Rollback:** `git revert` per step.
+
 ### Phase 4 — Capture coordinator + acquisition (doc 03 §3.1–3.2, §3.4)
 **Exit gate:** doc 03 §5 coordinator tests pass; passthrough photo keeps HAL EXIF on device; no `RRR_HDR_*`/`RRR_NIGHT_*` row ever visible during a burst.
 
