@@ -80,6 +80,13 @@ class FakeCameraDevice : CameraDevicePort {
         return frames
     }
 
+    /** Frames a bracket returns: 3, or 1 when no bracket fits. */
+    var bracketFrames = 3
+    override suspend fun captureBracket(ev: Float): List<ByteArray> {
+        calls += "bracket($ev)"
+        return List(bracketFrames) { stillBytes }
+    }
+
     var extensionFails = false
     override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray {
         calls += "extension($extension)"

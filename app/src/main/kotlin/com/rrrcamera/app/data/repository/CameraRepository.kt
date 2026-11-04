@@ -41,6 +41,9 @@ interface CameraRepository {
      */
     suspend fun captureBurst(count: Int): List<ByteArray>
 
+    /** HDR: [under, normal, over] at ±[ev] stops, or one normal frame when no useful bracket fits. */
+    suspend fun captureBracket(ev: Float): List<ByteArray>
+
     /**
      * One still from the phone maker's own engine for a Camera2 extension
      * (image-quality plan U-Ext). Throws when unsupported or failed — the

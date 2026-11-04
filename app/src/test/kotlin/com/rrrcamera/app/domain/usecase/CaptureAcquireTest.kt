@@ -6,14 +6,11 @@ import com.rrrcamera.app.camera.PhysicalLens
 import com.rrrcamera.app.data.repository.CameraRepositoryImpl
 import com.rrrcamera.app.data.repository.FakeSettings
 import com.rrrcamera.app.data.repository.unusedGallery
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -85,29 +82,16 @@ class CaptureAcquireTest {
     }
 
     @Test
-    fun `HDR takes three brackets at -2, 0, +2 EV, restores the exposure and saves nothing`() = runTest {
-        val hdr = CaptureHdrUseCase(repository(), gallery)
-        hdr.acquire()
-        // Step 0.1 EV on the fake camera: ±2 EV = ±20 steps.
-        assertEquals(
-            listOf("ev(-20)", "captureStill", "ev(0)", "captureStill", "ev(20)", "captureStill", "ev(0)"),
-            camera.calls.filter { it.startsWith("ev(") || it == "captureStill" }
-        )
+    fun `HDR asks the camera for one ±2 EV bracket and saves nothing`() = runTest {
+        CaptureHdrUseCase(repository(), gallery).acquire()
+        assertEquals(listOf("bracket(2.0)"), camera.calls.filterNot { it.startsWith("location") })
     }
 
     @Test
-    fun `HDR cancelled mid-bracket still restores the exposure`() = runTest {
-        val hdr = CaptureHdrUseCase(repository(), gallery)
-        val started = CompletableDeferred<Unit>()
-        val job = launch {
-            started.complete(Unit)
-            hdr.acquire()
-        }
-        started.await()
-        advanceTimeBy(500) // inside the second bracket's settle delay
-        job.cancel()
-        job.join()
-        assertEquals("ev(0)", camera.calls.last { it.startsWith("ev(") })
+    fun `a scene with no useful bracket becomes a plain shot`() = runTest {
+        camera.bracketFrames = 1
+        CaptureHdrUseCase(repository(), gallery).acquire() // no throw with a single frame
+        assertEquals(listOf("bracket(2.0)"), camera.calls.filterNot { it.startsWith("location") })
     }
 
     @Test

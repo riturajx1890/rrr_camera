@@ -1,36 +1,23 @@
 package com.rrrcamera.app.domain.usecase
 
 import com.rrrcamera.app.camera.HdrMerge
-import com.rrrcamera.app.camera.hdrBracketSteps
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.profiles.BaseFilter
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
-// ±2 EV around the current exposure, converted with the device's real
-// CONTROL_AE_COMPENSATION_STEP and clamped symmetrically — see hdrBracketSteps.
+// ±2 EV around the metered exposure (design doc 03 §3.2.2).
 private const val BRACKET_EV = 2f
 
-// Camera2's AE needs a few frames to actually converge on a new exposure
-// compensation target before a capture reflects it. Still a fixed delay for
-// now; waiting on CONTROL_AE_STATE per bracket is design doc 03 §3.2.2
-// algorithm B (plan Phase 4.4).
-private const val AE_SETTLE_DELAY_MS = 400L
-
 /**
- * Auto exposure bracketing + classical exposure fusion (see HdrMerge) —
- * captures 3 frames of the same static scene at under/normal/over exposure
- * and blends them into one higher-dynamic-range photo.
+ * Exposure bracketing + classical exposure fusion (see HdrMerge): three
+ * frames of the same scene at under / normal / over exposure, blended into
+ * one higher-dynamic-range photo.
  *
- * This is 3 sequential captures, not a single burst request: a burst with
- * different compensation values gives AE no time to converge per frame
- * (design doc 03 §3.2.2), so it needs a still scene for about a second.
- *
- * Bracketing goes through CameraRepository.setExposureCompensation, the
- * same shared state ExposureSlider reads — so the slider visibly sweeps
- * under → normal → over → back during capture: an honest "hold still" signal.
+ * The camera picks how to bracket (CameraEngine.captureBracket): one
+ * manual-exposure burst where the sensor allows it, otherwise AE
+ * compensation one frame at a time, each taken once AE has settled there —
+ * no fixed waits. A scene the sensor can't bracket usefully comes back as a
+ * single frame and is saved as a plain shot.
  *
  * The brackets stay in memory as JPEG bytes and are never saved; only the
  * fused photo is, with the normal frame's EXIF.
@@ -40,22 +27,13 @@ class CaptureHdrUseCase(
     private val galleryRepository: GalleryRepository
 ) {
     suspend fun acquire(filter: BaseFilter? = null): PendingShot {
-        val config = cameraRepository.config.value
-        val base = config.exposureCompensation
-        val quality = config.jpegQuality
+        val quality = cameraRepository.config.value.jpegQuality
         val displayName = "RRR_HDR_${System.currentTimeMillis()}"
-        val (under, over) = hdrBracketSteps(base, config.exposureStep, config.exposureMin, config.exposureMax, BRACKET_EV)
+        val frames = cameraRepository.captureBracket(BRACKET_EV)
 
-        // The EV range leaves no room for a bracket: a plain shot.
-        if (under == base && over == base) {
-            val normal = cameraRepository.captureFrame()
+        if (frames.size < 3) {
+            val normal = frames.first()
             return PendingShot { CaptureOutcome(galleryRepository.saveWithLook(displayName, normal, filter, quality)) }
-        }
-
-        val frames = try {
-            listOf(under, base, over).map { steps -> captureAt(steps) }
-        } finally {
-            withContext(NonCancellable) { cameraRepository.setExposureCompensation(base) }
         }
         val (underJpeg, normalJpeg, overJpeg) = frames
 
@@ -81,10 +59,4 @@ class CaptureHdrUseCase(
     }
 
     suspend operator fun invoke(filter: BaseFilter? = null): Result<CaptureOutcome> = runCatching { acquire(filter).process() }
-
-    private suspend fun captureAt(exposureSteps: Int): ByteArray {
-        cameraRepository.setExposureCompensation(exposureSteps)
-        delay(AE_SETTLE_DELAY_MS)
-        return cameraRepository.captureFrame()
-    }
 }

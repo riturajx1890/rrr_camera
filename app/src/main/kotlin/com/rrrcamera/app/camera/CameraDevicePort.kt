@@ -46,6 +46,13 @@ interface CameraDevicePort {
     suspend fun captureBurst(count: Int): List<ByteArray>
 
     /**
+     * HDR brackets: [under, normal, over] at ±[ev] stops, or a single normal
+     * frame when no useful bracket fits (design doc 03 §3.2.2). Leaves the
+     * exposure as it was.
+     */
+    suspend fun captureBracket(ev: Float): List<ByteArray>
+
+    /**
      * One still processed by the phone maker.s own engine for a Camera2
      * extension (e.g. EXTENSION_NIGHT), then back to the normal session in
      * [mode]. Throws when unsupported or failed — the caller falls back.

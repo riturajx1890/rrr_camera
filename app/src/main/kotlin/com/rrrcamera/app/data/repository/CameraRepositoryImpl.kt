@@ -177,6 +177,11 @@ class CameraRepositoryImpl(
         return cameraEngine.captureBurst(count)
     }
 
+    override suspend fun captureBracket(ev: Float): List<ByteArray> {
+        cameraEngine.setJpegLocation(if (saveLocation) location() else null)
+        return cameraEngine.captureBracket(ev)
+    }
+
     // Extension sessions don't take a GPS key, so "Save location" doesn't tag these.
     override suspend fun captureExtensionFrame(extension: Int): ByteArray =
         cameraEngine.captureExtensionStill(extension, intent.value.mode)

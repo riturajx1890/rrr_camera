@@ -74,6 +74,9 @@ private const val BURST_FRAME_TIMEOUT_MS = 1_500L
 private const val BURST_EXTRA_TIMEOUT_MS = 1_000L
 // After an abort, how long to wait for the HAL to report the sequence ended.
 private const val BURST_QUIESCE_TIMEOUT_MS = 1_000L
+// Flash precapture: wait this long for AE to enter PRECAPTURE, then to finish it.
+private const val PRECAPTURE_START_TIMEOUT_MS = 300L
+private const val PRECAPTURE_DONE_TIMEOUT_MS = 1_000L
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -447,7 +450,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                         captureSession = session
                         try {
-                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
                             val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                             val step = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
                             onResult(
@@ -507,7 +510,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             } else {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
             }
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setZoomRatio: ${e.message}")
         }
@@ -551,7 +554,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             session.capture(builder.build(), null, cameraHandler)
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
 
             val revert = Runnable {
                 try {
@@ -559,7 +562,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                     builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
                     builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
                     builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-                    session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                    session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
                 } catch (_: Exception) { }
             }
             afRevertRunnable = revert
@@ -600,6 +603,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 builder.build(),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                        recordPreview(result)
                         val afState = result.get(CaptureResult.CONTROL_AF_STATE)
                         if (afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                             afState == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
@@ -627,7 +631,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val builder = previewRequestBuilder ?: return
         try {
             builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "applyPendingAeLock: ${e.message}")
         }
@@ -652,7 +656,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "unlockFocus: ${e.message}")
         }
@@ -671,7 +675,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
             }
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFocusDistance: ${e.message}")
         }
@@ -717,7 +721,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val builder = previewRequestBuilder ?: return@onCamera
         try {
             IspTuning.applyToPreview(builder, flashMode, isFrontCamera, supportsVendorAwb)
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFlashMode: ${e.message}")
         }
@@ -728,17 +732,62 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     private fun supportsRequestKey(key: CaptureRequest.Key<*>): Boolean =
         characteristics?.availableCaptureRequestKeys?.contains(key) == true
 
-    override fun setExposureCompensation(value: Int) = onCamera {
+    override fun setExposureCompensation(value: Int) = onCamera { applyExposureCompensation(value) }
+
+    /** Camera thread only. Returns the value actually set (clamped to the device range). */
+    private fun applyExposureCompensation(value: Int): Int {
         val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         currentExposureCompensation = if (range != null) value.coerceIn(range.lower, range.upper) else value
         lastExposureChangeNanos = System.nanoTime()
-        val session = captureSession ?: return@onCamera
-        val builder = previewRequestBuilder ?: return@onCamera
+        val session = captureSession ?: return currentExposureCompensation
+        val builder = previewRequestBuilder ?: return currentExposureCompensation
         try {
             builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setExposureCompensation: ${e.message}")
+        }
+        return currentExposureCompensation
+    }
+
+    // ── Preview meter ─────────────────────────────────────────────────────
+    // Every preview request reports here, so a still can ask what AE is
+    // actually doing (HDR brackets, flash precapture) instead of waiting a
+    // fixed time. Camera thread only.
+
+    private var latestPreview: PreviewMeter? = null
+    private val previewWaiters = mutableListOf<Pair<(PreviewMeter) -> Boolean, CompletableDeferred<PreviewMeter>>>()
+
+    private val previewResults = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            recordPreview(result)
+        }
+    }
+
+    private fun recordPreview(result: TotalCaptureResult) {
+        val meter = PreviewMeter(
+            atNanos = System.nanoTime(),
+            aeState = result.get(CaptureResult.CONTROL_AE_STATE),
+            aeCompensation = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION),
+            exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+            iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
+            postRawBoost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+        )
+        latestPreview = meter
+        if (previewWaiters.isEmpty()) return
+        val done = previewWaiters.filter { (matches, _) -> matches(meter) }
+        previewWaiters.removeAll(done)
+        done.forEach { (_, deferred) -> deferred.complete(meter) }
+    }
+
+    /** The next preview meter (from now on) that [matches], or null after [timeoutMs]. Call on the camera thread. */
+    private suspend fun awaitPreview(timeoutMs: Long, matches: (PreviewMeter) -> Boolean): PreviewMeter? {
+        val waiter = matches to CompletableDeferred<PreviewMeter>()
+        previewWaiters += waiter
+        return try {
+            withTimeoutOrNull(timeoutMs) { waiter.second.await() }
+        } finally {
+            previewWaiters.remove(waiter)
         }
     }
 
@@ -761,57 +810,93 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
      */
     override suspend fun captureStill(): ByteArray = lifecycleMutex.withLock {
         withContext(cameraDispatcher) {
-            val session = captureSession
-            val device = cameraDevice
-            val reader = imageReader
-            if (session == null || device == null || reader == null) error("Camera not open")
-            val matcher = frameMatcher
-            var jobId = 0L
+            val (session, _, _) = openSession()
+            // Flash ON/AUTO: let AE meter for the flash first (doc 03 §3.2.2, plan 4.4).
+            if (flashMode != FlashMode.OFF) precaptureLocked(session)
+            stillLocked()
+        }
+    }
 
-            try {
-                withTimeoutOrNull(STILL_CAPTURE_TIMEOUT_MS) {
-                    suspendCancellableCoroutine<ByteArray> { continuation ->
-                        jobId = matcher.begin { continuation.resumeWith(it) }
-                        val job = jobId
-                        try {
-                            session.capture(
-                                buildStillRequest(device, reader),
-                                object : CameraCaptureSession.CaptureCallback() {
-                                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
-                                        matcher.onStarted(job, timestamp)
-                                    }
+    private fun openSession(): Triple<CameraCaptureSession, CameraDevice, ImageReader> {
+        val session = captureSession
+        val device = cameraDevice
+        val reader = imageReader
+        if (session == null || device == null || reader == null) error("Camera not open")
+        return Triple(session, device, reader)
+    }
 
-                                    // What the HAL actually used — the evidence for Q3.2
-                                    // (post-RAW boost) and Q3.1 (whether ZSL took effect).
-                                    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
-                                        val zsl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) result.get(CaptureResult.CONTROL_ENABLE_ZSL) else null
-                                        Log.i(
-                                            TAG,
-                                            "still: iso=${result.get(CaptureResult.SENSOR_SENSITIVITY)} " +
-                                                "postRawBoost=${result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)} " +
-                                                "exposureNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} zsl=$zsl"
-                                        )
-                                    }
+    /**
+     * Camera2's AE precapture sequence: trigger it, wait for AE to enter
+     * PRECAPTURE (some HALs skip it), then for it to leave. Without it a flash
+     * still is exposed for the scene without the flash. Bounded: a HAL that
+     * never reports goes ahead after the timeouts. Lock held, camera thread.
+     */
+    private suspend fun precaptureLocked(session: CameraCaptureSession) {
+        val builder = previewRequestBuilder ?: return
+        val triggeredAt = System.nanoTime()
+        try {
+            builder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START)
+            session.capture(builder.build(), previewResults, cameraHandler)
+        } catch (e: Exception) {
+            Log.w(TAG, "precapture trigger: ${e.message}")
+            return
+        } finally {
+            builder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)
+        }
+        val entered = awaitPreview(PRECAPTURE_START_TIMEOUT_MS) { it.atNanos > triggeredAt && it.aeState == HdrBracketPlan.AE_STATE_PRECAPTURE }
+        val settled = awaitPreview(PRECAPTURE_DONE_TIMEOUT_MS) { it.atNanos > triggeredAt && it.aeState != HdrBracketPlan.AE_STATE_PRECAPTURE }
+        Log.i(TAG, "precapture: entered=${entered != null} settled=${settled?.aeState} in ${(System.nanoTime() - triggeredAt) / 1_000_000} ms")
+    }
 
-                                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                                        matcher.onFailed(job, IllegalStateException("Capture failed: reason=${failure.reason}"))
-                                    }
-                                },
-                                cameraHandler
-                            )
-                        } catch (e: Exception) {
-                            matcher.onFailed(job, e)
-                        }
+    /** One still at the current settings. Lock held, camera thread. [configure] adjusts the request (HDR). */
+    private suspend fun stillLocked(configure: (CaptureRequest.Builder) -> Unit = {}): ByteArray {
+        val (session, device, reader) = openSession()
+        val matcher = frameMatcher
+        var jobId = 0L
+
+        return try {
+            withTimeoutOrNull(STILL_CAPTURE_TIMEOUT_MS) {
+                suspendCancellableCoroutine<ByteArray> { continuation ->
+                    jobId = matcher.begin { continuation.resumeWith(it) }
+                    val job = jobId
+                    try {
+                        session.capture(
+                            stillRequestBuilder(device, reader).apply(configure).build(),
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                                    matcher.onStarted(job, timestamp)
+                                }
+
+                                // What the HAL actually used — the evidence for Q3.2
+                                // (post-RAW boost) and Q3.1 (whether ZSL took effect).
+                                override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                                    val zsl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) result.get(CaptureResult.CONTROL_ENABLE_ZSL) else null
+                                    Log.i(
+                                        TAG,
+                                        "still: iso=${result.get(CaptureResult.SENSOR_SENSITIVITY)} " +
+                                            "postRawBoost=${result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)} " +
+                                            "exposureNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} zsl=$zsl"
+                                    )
+                                }
+
+                                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                                    matcher.onFailed(job, IllegalStateException("Capture failed: reason=${failure.reason}"))
+                                }
+                            },
+                            cameraHandler
+                        )
+                    } catch (e: Exception) {
+                        matcher.onFailed(job, e)
                     }
-                } ?: error("Still capture timed out after ${STILL_CAPTURE_TIMEOUT_MS} ms")
-            } finally {
-                if (matcher.isWaiting(jobId)) {
-                    // Timed out or cancelled with the request possibly still in
-                    // flight: drop its frame, abort it, and restart the preview
-                    // (abortCaptures also clears the repeating request).
-                    matcher.cancel(jobId)
-                    abortStillCapture(session)
                 }
+            } ?: error("Still capture timed out after ${STILL_CAPTURE_TIMEOUT_MS} ms")
+        } finally {
+            if (matcher.isWaiting(jobId)) {
+                // Timed out or cancelled with the request possibly still in
+                // flight: drop its frame, abort it, and restart the preview
+                // (abortCaptures also clears the repeating request).
+                matcher.cancel(jobId)
+                abortStillCapture(session)
             }
         }
     }
@@ -828,86 +913,169 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     override suspend fun captureBurst(count: Int): List<ByteArray> = lifecycleMutex.withLock {
         require(count > 0) { "burst of $count" }
         withContext(cameraDispatcher) {
-            val session = captureSession
-            val device = cameraDevice
-            val reader = imageReader
-            if (session == null || device == null || reader == null) error("Camera not open")
-            val matcher = frameMatcher
-            val jobs = LongArray(count)
-            val results = arrayOfNulls<Result<ByteArray>>(count)
-            val sequenceEnded = CompletableDeferred<Unit>()
-
-            try {
-                withTimeoutOrNull(count * BURST_FRAME_TIMEOUT_MS + BURST_EXTRA_TIMEOUT_MS) {
-                    suspendCancellableCoroutine { continuation ->
-                        var remaining = count
-                        for (i in 0 until count) {
-                            jobs[i] = matcher.begin { result ->
-                                results[i] = result
-                                remaining--
-                                if (remaining == 0 && continuation.isActive) continuation.resumeWith(Result.success(Unit))
-                            }
-                        }
-                        val requests = (0 until count).map { i ->
-                            stillRequestBuilder(device, reader).apply {
-                                // Each frame must be a new exposure, not one from the ZSL ring buffer.
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && supportsRequestKey(CaptureRequest.CONTROL_ENABLE_ZSL)) {
-                                    set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
-                                }
-                                setTag(i)
-                            }.build()
-                        }
-                        try {
-                            session.captureBurst(
-                                requests,
-                                object : CameraCaptureSession.CaptureCallback() {
-                                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
-                                        (request.tag as? Int)?.let { matcher.onStarted(jobs[it], timestamp) }
-                                    }
-
-                                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                                        (request.tag as? Int)?.let { matcher.onFailed(jobs[it], IllegalStateException("Burst frame failed: reason=${failure.reason}")) }
-                                    }
-
-                                    override fun onCaptureSequenceCompleted(session: CameraCaptureSession, sequenceId: Int, frameNumber: Long) {
-                                        sequenceEnded.complete(Unit)
-                                    }
-
-                                    override fun onCaptureSequenceAborted(session: CameraCaptureSession, sequenceId: Int) {
-                                        sequenceEnded.complete(Unit)
-                                    }
-                                },
-                                cameraHandler
-                            )
-                        } catch (e: Exception) {
-                            jobs.forEach { matcher.onFailed(it, e) }
-                            sequenceEnded.complete(Unit)
-                        }
-                    }
-                }
-            } finally {
-                withContext(NonCancellable) {
-                    val inFlight = jobs.filter { matcher.isWaiting(it) }
-                    if (inFlight.isNotEmpty()) {
-                        Log.w(TAG, "burst: ${inFlight.size} of $count frames still in flight, aborting")
-                        inFlight.forEach { matcher.cancel(it) }
-                        abortStillCapture(session)
-                    }
-                    // Quiescence: don't free the camera while the HAL still works on this burst.
-                    if (withTimeoutOrNull(BURST_QUIESCE_TIMEOUT_MS) { sequenceEnded.await() } == null) {
-                        Log.w(TAG, "burst: no sequence end within ${BURST_QUIESCE_TIMEOUT_MS} ms")
-                    }
-                }
-            }
-            val frames = results.mapNotNull { it?.getOrNull() }
+            val frames = burstLocked(count).filterNotNull()
             Log.i(TAG, "burst: ${frames.size} of $count frames")
             if (frames.isEmpty()) error("Burst returned no frames")
             frames
         }
     }
 
-    private fun buildStillRequest(device: CameraDevice, reader: ImageReader): CaptureRequest =
-        stillRequestBuilder(device, reader).build()
+    /**
+     * The burst protocol: [count] requests (each adjusted by [configure]) in
+     * one captureBurst; frame i of the result is request i's image, or null if
+     * it failed or timed out. Returns only once the sequence has ended.
+     * Lock held, camera thread.
+     */
+    private suspend fun burstLocked(count: Int, configure: (Int, CaptureRequest.Builder) -> Unit = { _, _ -> }): List<ByteArray?> {
+        val (session, device, reader) = openSession()
+        val matcher = frameMatcher
+        val jobs = LongArray(count)
+        val results = arrayOfNulls<Result<ByteArray>>(count)
+        val sequenceEnded = CompletableDeferred<Unit>()
+
+        try {
+            withTimeoutOrNull(count * BURST_FRAME_TIMEOUT_MS + BURST_EXTRA_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    var remaining = count
+                    for (i in 0 until count) {
+                        jobs[i] = matcher.begin { result ->
+                            results[i] = result
+                            remaining--
+                            if (remaining == 0 && continuation.isActive) continuation.resumeWith(Result.success(Unit))
+                        }
+                    }
+                    val requests = (0 until count).map { i ->
+                        stillRequestBuilder(device, reader).apply {
+                            // Each frame must be a new exposure, not one from the ZSL ring buffer.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && supportsRequestKey(CaptureRequest.CONTROL_ENABLE_ZSL)) {
+                                set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
+                            }
+                            configure(i, this)
+                            setTag(i)
+                        }.build()
+                    }
+                    try {
+                        session.captureBurst(
+                            requests,
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                                    (request.tag as? Int)?.let { matcher.onStarted(jobs[it], timestamp) }
+                                }
+
+                                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                                    (request.tag as? Int)?.let { matcher.onFailed(jobs[it], IllegalStateException("Burst frame failed: reason=${failure.reason}")) }
+                                }
+
+                                override fun onCaptureSequenceCompleted(session: CameraCaptureSession, sequenceId: Int, frameNumber: Long) {
+                                    sequenceEnded.complete(Unit)
+                                }
+
+                                override fun onCaptureSequenceAborted(session: CameraCaptureSession, sequenceId: Int) {
+                                    sequenceEnded.complete(Unit)
+                                }
+                            },
+                            cameraHandler
+                        )
+                    } catch (e: Exception) {
+                        jobs.forEach { matcher.onFailed(it, e) }
+                        sequenceEnded.complete(Unit)
+                    }
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                val inFlight = jobs.filter { matcher.isWaiting(it) }
+                if (inFlight.isNotEmpty()) {
+                    Log.w(TAG, "burst: ${inFlight.size} of $count frames still in flight, aborting")
+                    inFlight.forEach { matcher.cancel(it) }
+                    abortStillCapture(session)
+                }
+                // Quiescence: don't free the camera while the HAL still works on this burst.
+                if (withTimeoutOrNull(BURST_QUIESCE_TIMEOUT_MS) { sequenceEnded.await() } == null) {
+                    Log.w(TAG, "burst: no sequence end within ${BURST_QUIESCE_TIMEOUT_MS} ms")
+                }
+            }
+        }
+        return results.map { it?.getOrNull() }
+    }
+
+    /**
+     * HDR's [under, normal, over] frames at ±[ev] stops, or just [normal] when
+     * the scene or sensor leaves no useful bracket (design doc 03 §3.2.2).
+     * Algorithm A (one manual-exposure burst) when the camera allows it and a
+     * settled preview meter is at hand; otherwise B (AE compensation, one
+     * bracket at a time, each shot once AE reports it has converged there).
+     */
+    override suspend fun captureBracket(ev: Float): List<ByteArray> = lifecycleMutex.withLock {
+        withContext(cameraDispatcher) {
+            openSession()
+            manualBracketLocked(ev) ?: compensationBracketLocked(ev)
+        }
+    }
+
+    /** Algorithm A, or null to fall back to B. */
+    private suspend fun manualBracketLocked(ev: Float): List<ByteArray>? {
+        val chars = characteristics ?: return null
+        val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+        val manual = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_READ_SENSOR_SETTINGS in caps
+        // AE off also turns the flash off, so a flash shot brackets with B.
+        if (!manual || flashMode != FlashMode.OFF) return null
+        val exposureRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return null
+        val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: return null
+        val maxFrameDuration = chars.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION) ?: return null
+
+        val meter = latestPreview.takeIf { HdrBracketPlan.meterUsable(it, System.nanoTime()) }
+            ?: awaitPreview(HdrBracketPlan.SETTLE_TIMEOUT_MS) { HdrBracketPlan.meterUsable(it, System.nanoTime()) }
+        if (meter == null) {
+            Log.i(TAG, "bracket: no settled preview meter, using AE compensation")
+            return null
+        }
+        val plan = HdrBracketPlan.manualBracket(meter, ev, exposureRange.lower..exposureRange.upper, isoRange.lower..isoRange.upper, maxFrameDuration)
+        if (plan == null) {
+            Log.i(TAG, "bracket: sensor range leaves < ±${HdrBracketPlan.MIN_USEFUL_EV} EV, one frame")
+            return listOf(stillLocked())
+        }
+        Log.i(TAG, "bracket A: " + plan.joinToString { "${it.exposureNs / 1000}us iso${it.iso} (${"%.2f".format(it.achievedEv)} EV)" })
+        val frames = burstLocked(plan.size) { i, request ->
+            request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            request.set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan[i].exposureNs)
+            request.set(CaptureRequest.SENSOR_SENSITIVITY, plan[i].iso)
+            request.set(CaptureRequest.SENSOR_FRAME_DURATION, plan[i].frameDurationNs)
+            meter.postRawBoost?.let { boost ->
+                if (supportsRequestKey(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)) request.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boost)
+            }
+        }
+        // HDR needs all three; otherwise the normal frame alone (doc 03 §3.2.3 rule 7).
+        if (frames.all { it != null }) return frames.filterNotNull()
+        Log.w(TAG, "bracket A: ${frames.count { it == null }} of ${frames.size} frames missing")
+        return listOf(frames[1] ?: stillLocked())
+    }
+
+    /** Algorithm B: compensation per bracket, waiting for AE to converge on it (cap 800 ms each). */
+    private suspend fun compensationBracketLocked(ev: Float): List<ByteArray> {
+        val chars = characteristics
+        val range = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val step = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+        val base = currentExposureCompensation
+        val (under, over) = hdrBracketSteps(base, step, range?.lower ?: base, range?.upper ?: base, ev)
+        if (under == base && over == base) {
+            Log.i(TAG, "bracket B: no compensation room, one frame")
+            return listOf(stillLocked())
+        }
+        Log.i(TAG, "bracket B: steps $under / $base / $over (step ${"%.3f".format(step)} EV)")
+        return try {
+            listOf(under, base, over).map { steps ->
+                val set = applyExposureCompensation(steps)
+                val startedAt = System.nanoTime()
+                val settled = awaitPreview(HdrBracketPlan.SETTLE_TIMEOUT_MS) { it.atNanos > startedAt && HdrBracketPlan.settledAt(it, set) }
+                if (settled == null) Log.w(TAG, "bracket B: aeTimeout at $set")
+                stillLocked()
+            }
+        } finally {
+            withContext(NonCancellable) { applyExposureCompensation(base) }
+        }
+    }
 
     private fun stillRequestBuilder(device: CameraDevice, reader: ImageReader): CaptureRequest.Builder =
         device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).also {
@@ -945,7 +1113,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         runCatching { session.abortCaptures() }
             .onFailure { Log.w(TAG, "abortCaptures: ${it.message}") }
         previewRequestBuilder?.let { builder ->
-            runCatching { session.setRepeatingRequest(builder.build(), null, cameraHandler) }
+            runCatching { session.setRepeatingRequest(builder.build(), previewResults, cameraHandler) }
                 .onFailure { Log.w(TAG, "restart preview after abort: ${it.message}") }
         }
     }
@@ -1048,7 +1216,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                         captureSession = session
                         try {
-                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
                             videoRecorder.start()
                             if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
                         } catch (e: Exception) {
@@ -1163,6 +1331,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         // cameraDevice/captureSession after this function returns them to
         // null, undoing the close.
         openGeneration.incrementAndGet()
+        latestPreview = null
         aeLockToken.incrementAndGet()
         clearAfRevert()
         runCatching { captureSession?.close() }
