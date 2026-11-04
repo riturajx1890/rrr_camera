@@ -150,49 +150,7 @@ class GalleryRepositoryImpl(private val context: Context) : GalleryRepository {
         } ?: error("Could not decode photo at $uri")
     }
 
-    // BitmapFactory.decodeStream above returns pixels in the sensor's native
-    // (unrotated) orientation and ignores the EXIF Orientation tag — the tag
-    // is what actually makes a device-mounted-landscape sensor's output show
-    // upright. FilterRenderer only recolors pixels, it never rotates them,
-    // so the original tag still correctly describes how to display the
-    // filtered result too. Read it here, before overwritePhoto truncates the
-    // file and the original tag is lost with it.
-    override suspend fun readExifOrientation(uri: Uri): Int = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL
-    }
-
-    // "wt" = write + truncate — without truncating, some providers append
-    // instead of replacing the original CameraX-saved JPEG bytes.
-    // Bitmap.compress writes no EXIF data at all, so the file's tags are
-    // read before the overwrite and written back after it, with
-    // [exifOrientation] — otherwise every processed photo lost the camera's
-    // EXIF and saved rotated wrong.
-    override suspend fun overwritePhoto(uri: Uri, bitmap: Bitmap, exifOrientation: Int, jpegQuality: Int): Unit = withContext(Dispatchers.IO) {
-        val tags = context.contentResolver.openInputStream(uri)?.use { ExifCopy.read(ExifInterface(it)) }.orEmpty()
-        val stream = context.contentResolver.openOutputStream(uri, "wt")
-            ?: error("Could not open output stream for $uri")
-        stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it) }
-        writeExif(uri, tags, exifOrientation)
-        // Both writes above go through a raw stream/file descriptor rather
-        // than a ContentResolver update, so MediaStore never learns the file
-        // changed — it keeps serving whatever thumbnail/metadata it cached
-        // right after CameraX's original (unfiltered) save. Touching
-        // DATE_MODIFIED forces MediaStore to invalidate that cache, which is
-        // what GalleryThumbnail.kt's loadThumbnail() (and the system Gallery
-        // app) actually read. A pending API 24–28 file has no row yet.
-        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-            val touch = ContentValues().apply {
-                put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000)
-            }
-            context.contentResolver.update(uri, touch, null, null)
-        }
-        Unit
-    }
-
-    // Used to discard intermediate frames (HDR brackets, the rest of a Night
-    // burst, AutoHDR's trial shot) and any pending photo whose job failed.
+    // Used to discard a pending photo whose job failed to publish.
     override suspend fun deletePhoto(uri: Uri): Unit = withContext(Dispatchers.IO) {
         if (uri.scheme == ContentResolver.SCHEME_FILE) {
             File(requireNotNull(uri.path)).delete()

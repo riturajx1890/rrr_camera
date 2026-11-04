@@ -71,6 +71,15 @@ class FakeCameraDevice : CameraDevicePort {
         return stillBytes
     }
 
+    /** Frames a burst drops (failed), by index. */
+    var burstFailures = emptySet<Int>()
+    override suspend fun captureBurst(count: Int): List<ByteArray> {
+        calls += "burst($count)"
+        val frames = (0 until count).filter { it !in burstFailures }.map { stillBytes }
+        if (frames.isEmpty()) error("Burst returned no frames")
+        return frames
+    }
+
     var extensionFails = false
     override suspend fun captureExtensionStill(extension: Int, mode: CaptureMode): ByteArray {
         calls += "extension($extension)"

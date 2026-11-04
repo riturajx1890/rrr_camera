@@ -7,7 +7,6 @@ import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.data.model.SurfaceToken
 import com.rrrcamera.app.data.repository.CameraRepositoryImpl
 import com.rrrcamera.app.data.repository.FakeSettings
-import com.rrrcamera.app.data.repository.unusedGallery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,7 +41,6 @@ class CameraSessionControllerTest {
     private fun TestScope.setup(): Setup {
         val repository = CameraRepositoryImpl(
             cameraEngine = camera,
-            galleryRepository = unusedGallery(),
             settingsRepository = FakeSettings(),
             scope = backgroundScope,
             backLenses = { listOf(PhysicalLens("0", 1f)) },

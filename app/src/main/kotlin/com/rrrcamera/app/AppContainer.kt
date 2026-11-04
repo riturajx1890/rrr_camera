@@ -55,7 +55,7 @@ class AppContainer(context: Context) {
     val locationSource by lazy { LocationSource(appContext) }
     val cameraRepository by lazy {
         CameraRepositoryImpl(
-            cameraEngine, galleryRepository, settingsRepository, appScope,
+            cameraEngine, settingsRepository, appScope,
             location = locationSource::current,
             refreshLocation = locationSource::refresh
         )

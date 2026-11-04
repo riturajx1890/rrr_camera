@@ -25,8 +25,6 @@ interface GalleryRepository {
 
     /** Decodes the photo. With [minShortSide] > 0, decodes at the largest power-of-two reduction that keeps the short side ≥ [minShortSide] — for proxies, which don't need 16 MP. */
     suspend fun readPhotoBitmap(uri: Uri, minShortSide: Int = 0): Bitmap
-    suspend fun readExifOrientation(uri: Uri): Int
-    suspend fun overwritePhoto(uri: Uri, bitmap: Bitmap, exifOrientation: Int, jpegQuality: Int)
 
     /** Deletes a published or pending photo. Safe to call twice. */
     suspend fun deletePhoto(uri: Uri)

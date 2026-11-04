@@ -1,9 +1,13 @@
 package com.rrrcamera.app.domain.usecase
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.rrrcamera.app.camera.FilterRenderer
+import com.rrrcamera.app.camera.decodeUprightJpeg
+import com.rrrcamera.app.camera.sampleSizeFor
+import kotlinx.coroutines.Dispatchers
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.profiles.BaseFilter
@@ -15,10 +19,62 @@ import kotlinx.coroutines.withContext
 private const val TAG = "CaptureStages"
 
 /**
- * Shared rules for every capture use case (design doc 03 §3.3–3.4):
- * a shot is written pending, processed, then published — or deleted on any
- * failure — so nothing incomplete is ever visible in the gallery.
+ * Shared rules for every capture use case (design doc 03 §3.1–3.4): a shot
+ * is taken as JPEG bytes, processed, saved pending once, then published — or
+ * deleted on any failure — so nothing incomplete is ever visible in the
+ * gallery, and no burst frame is ever written there at all.
  */
+
+/** What a finished shot produced. [depthPreview] is Portrait's debug depth map, when it ran. */
+data class CaptureOutcome(val photo: MediaItem.Photo, val depthPreview: Bitmap? = null)
+
+/**
+ * A shot whose frames are taken — held as the HAL's JPEG bytes, nothing
+ * saved yet — but not processed (design doc 03 §3.1). The camera is free as
+ * soon as one exists; [process] decodes, runs the mode's stages, saves once
+ * and publishes, off the camera.
+ */
+fun interface PendingShot {
+    suspend fun process(): CaptureOutcome
+}
+
+/** The HAL JPEG as an upright bitmap, decoded on Default — never on the camera thread (doc 03 P6). */
+internal suspend fun decodeFrame(jpeg: ByteArray): Bitmap = withContext(Dispatchers.Default) {
+    decodeUprightJpeg(jpeg) ?: error("Could not decode captured JPEG")
+}
+
+/** A small decode of [jpeg] for heuristics: inSampleSize, never the full frame (doc 03 P9). Not rotated. */
+internal suspend fun decodeFrameProxy(jpeg: ByteArray, minShortSide: Int): Bitmap = withContext(Dispatchers.Default) {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, minShortSide) }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options) ?: error("Could not decode captured JPEG")
+}
+
+/**
+ * Saves [photo] as a pending photo (one JPEG encode) with the camera EXIF of
+ * [exifSource] copied over, publishes it and reads it back. [photo] is recycled.
+ */
+internal suspend fun GalleryRepository.saveProcessed(displayName: String, photo: Bitmap, exifSource: ByteArray, jpegQuality: Int): MediaItem.Photo {
+    val pending = try {
+        createPendingPhoto(displayName, photo, jpegQuality, exifSource = exifSource)
+    } finally {
+        photo.recycle()
+    }
+    return publishOrDiscard(pending)
+}
+
+/** Saves the HAL's JPEG exactly as it is — no decode, no re-encode — and publishes it. */
+internal suspend fun GalleryRepository.saveUnprocessed(displayName: String, jpeg: ByteArray): MediaItem.Photo =
+    publishOrDiscard(createPendingPhotoFromJpeg(displayName, jpeg))
+
+/** [jpeg] with the chosen look, or saved exactly as the camera made it when there's none. */
+internal suspend fun GalleryRepository.saveWithLook(displayName: String, jpeg: ByteArray, filter: BaseFilter?, jpegQuality: Int): MediaItem.Photo =
+    if (filter.isLook()) {
+        saveProcessed(displayName, applyLook(decodeFrame(jpeg), filter), exifSource = jpeg, jpegQuality = jpegQuality)
+    } else {
+        saveUnprocessed(displayName, jpeg)
+    }
 
 /** Publishes [pending] and reads it back. If publishing fails, the pending photo is deleted. */
 internal suspend fun GalleryRepository.publishOrDiscard(pending: Uri): MediaItem.Photo {

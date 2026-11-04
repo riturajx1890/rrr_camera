@@ -1,89 +1,73 @@
 package com.rrrcamera.app.domain.usecase
 
 import android.graphics.Bitmap
-import android.net.Uri
 import com.rrrcamera.app.camera.CleanPhoto
-import com.rrrcamera.app.camera.FilterRenderer
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.camera.superResApplies
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.Lens
-import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.SuperResEngine
 import com.rrrcamera.app.profiles.BaseFilter
-import com.rrrcamera.app.profiles.main.MainProfile
 
 /**
- * [superResEngine] is nullable and tier-gated the same way NightDenoiser is
- * (see MainActivity) — only constructed for MID/HIGH tier devices, since
- * per-tile super-resolution is real extra work at capture time.
+ * A plain photo: one frame, then clean-up → [superResEngine]? → the chosen
+ * look, and one save with the camera's EXIF.
  *
- * Only runs when the shot is a digital crop of at least
- * SUPER_RES_MIN_DIGITAL_ZOOM of the lens that's open: SuperResEngine always
- * outputs 1600x1200, so below that the crop already has more real pixels
- * and upscaling could only lower the resolution (design doc 03 §3.3). A
- * zoom ratio that lands on a real physical lens is optical detail and
- * never qualifies.
+ * [superResEngine] is nullable and tier-gated the same way NightDenoiser is
+ * (see AppContainer). It only runs when the shot is a digital crop of at
+ * least SUPER_RES_MIN_DIGITAL_ZOOM of the lens that's open: SuperResEngine
+ * always outputs 1600x1200, so below that the crop already has more real
+ * pixels and upscaling could only lower the resolution (design doc 03 §3.3).
+ * A zoom ratio that lands on a real physical lens never qualifies.
  */
 class CapturePhotoUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository,
     private val superResEngine: SuperResEngine?
 ) {
-    suspend operator fun invoke(filter: BaseFilter?): Result<MediaItem.Photo> = runCatching {
-        galleryRepository.publishOrDiscard(capturePending(filter))
+    /** Takes the frame; the returned shot processes and saves it. */
+    suspend fun acquire(filter: BaseFilter?): PendingShot = shotFrom(cameraRepository.captureFrame(), filter)
+
+    /** A frame for CaptureAutoHdrUseCase to inspect before it decides what to take. */
+    suspend fun captureTrialFrame(): ByteArray = cameraRepository.captureFrame()
+
+    /** The processing half for a frame already taken. */
+    fun shotFrom(jpeg: ByteArray, filter: BaseFilter?): PendingShot {
+        // Everything the stages need is read now, at the shutter, not when processing runs later.
+        val displayName = "RRR_${System.currentTimeMillis()}"
+        val config = cameraRepository.config.value
+        val superRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
+        val quality = config.jpegQuality
+        return PendingShot {
+            val photo = develop(decodeFrame(jpeg), superRes, filter)
+            CaptureOutcome(galleryRepository.saveProcessed(displayName, photo, exifSource = jpeg, jpegQuality = quality))
+        }
     }
 
     /**
-     * Captures and processes one photo but leaves it pending (invisible).
-     * The caller must publish or delete the returned Uri — CaptureAutoHdrUseCase
-     * uses this so its trial shot never shows up in the gallery.
+     * Every photo gets the clean-up (CleanPhoto: denoise + mid-tone lift):
+     * on the vivo the stock camera's photos were ~9× cleaner in the shadows
+     * and brighter, with the same real detail (owner decision 2026-10-24,
+     * kept over passthrough in Phase 4.3). A stage that fails is skipped.
      */
-    suspend fun capturePending(filter: BaseFilter?): Uri {
-        val displayName = "RRR_${System.currentTimeMillis()}"
-        val config = cameraRepository.config.value
-        val activeSuperRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
-        // Main is the default "no look" choice: its 0.85 black-contrast tweak
-        // only flattened the camera's own rendering (owner decision 2026-10-24).
-        val renderFilter = filter?.takeUnless { it.id == MainProfile.id }
-
-        // Every photo gets the clean-up (CleanPhoto: denoise + mid-tone lift)
-        // on the decoded frame, before its one encode — on the vivo the stock
-        // camera's photos were ~9× cleaner in the shadows and brighter, with
-        // the same real detail (owner decision 2026-10-24: single-frame
-        // denoise). The camera's EXIF is kept.
-        val clean: suspend (Bitmap) -> Bitmap = { photo -> stageOrNull("clean") { CleanPhoto.apply(photo) } ?: photo }
-        if (activeSuperRes == null && renderFilter == null) {
-            return cameraRepository.capturePendingPhoto(displayName, clean).getOrThrow()
+    private suspend fun develop(decoded: Bitmap, superRes: SuperResEngine?, filter: BaseFilter?): Bitmap {
+        var photo = decoded
+        stageOrNull("clean") { CleanPhoto.apply(photo) }?.let { cleaned -> photo = replace(photo, cleaned) }
+        if (superRes != null) {
+            stageOrNull("super-res") { superRes.upscale(photo) }?.let { upscaled -> photo = replace(photo, upscaled) }
         }
-
-        val uri = cameraRepository.capturePendingPhoto(displayName, clean).getOrThrow()
-        try {
-            val exifOrientation = galleryRepository.readExifOrientation(uri)
-            var bitmap = galleryRepository.readPhotoBitmap(uri)
-            if (activeSuperRes != null) {
-                stageOrNull("super-res") { activeSuperRes.upscale(bitmap) }?.let { upscaled ->
-                    bitmap.recycle()
-                    bitmap = upscaled
-                }
-            }
-            if (renderFilter != null) {
-                stageOrNull("filter ${renderFilter.id}") { FilterRenderer.render(bitmap, renderFilter.profile) }?.let { filtered ->
-                    if (filtered !== bitmap) bitmap.recycle()
-                    bitmap = filtered
-                }
-            }
-            galleryRepository.overwritePhoto(uri, bitmap, exifOrientation, config.jpegQuality)
-            bitmap.recycle()
-            return uri
-        } catch (e: Throwable) {
-            galleryRepository.discard(uri)
-            throw e
-        }
+        return applyLook(photo, filter)
     }
+
+    private fun replace(old: Bitmap, new: Bitmap): Bitmap {
+        if (new !== old) old.recycle()
+        return new
+    }
+
+    suspend operator fun invoke(filter: BaseFilter?): Result<CaptureOutcome> = runCatching { acquire(filter).process() }
 
     /** How far the shot is cropped beyond the physical lens that's open (1 = no digital zoom). */
     private fun digitalZoom(config: CameraConfig): Float {

@@ -50,7 +50,6 @@ class CameraRepositoryTest {
 
     private fun TestScope.repository() = CameraRepositoryImpl(
         cameraEngine = camera,
-        galleryRepository = unusedGallery(),
         settingsRepository = settings,
         scope = backgroundScope,
         backLenses = { lenses },
@@ -64,7 +63,7 @@ class CameraRepositoryTest {
     @Test
     fun `the open camera's vendor extensions reach the screens`() = runTest {
         val repo = CameraRepositoryImpl(
-            camera, unusedGallery(), settings, backgroundScope,
+            camera, settings, backgroundScope,
             backLenses = { lenses }, frontCameraId = { "1" }, lensesReady = lensesReady,
             extensionsFor = { id -> if (id == "0") listOf("NIGHT") else emptyList() }
         )
@@ -78,7 +77,7 @@ class CameraRepositoryTest {
         repo.bindPreview(texture, 1080, 1440)
         camera.extensionFails = true
 
-        val result = repo.capturePendingExtensionPhoto("night", extension = 4)
+        val result = runCatching { repo.captureExtensionFrame(extension = 4) }
 
         assertTrue(result.isFailure)
         assertTrue("extension(4)" in camera.calls)
@@ -89,11 +88,12 @@ class CameraRepositoryTest {
         val repo = repository()
         repo.bindPreview(texture, 1080, 1440)
 
-        repo.capturePendingPhotoPassthrough("off")
+        repo.captureFrame()
         settings.state.update { it.copy(saveLocation = true) }
-        repo.capturePendingPhotoPassthrough("on")
+        repo.captureFrame()
+        repo.captureBurst(3)
 
-        assertEquals(listOf("location(false)", "location(true)"), camera.calls.filter { it.startsWith("location") })
+        assertEquals(listOf("location(false)", "location(true)", "location(true)"), camera.calls.filter { it.startsWith("location") })
     }
 
     @Test

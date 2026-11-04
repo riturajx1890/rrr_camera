@@ -36,6 +36,7 @@ import com.rrrcamera.app.data.model.CaptureMode
 import com.rrrcamera.app.data.model.FlashMode
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.android.asCoroutineDispatcher
@@ -68,6 +69,11 @@ private const val OPEN_TIMEOUT_MS = 8_000L
 private const val STILL_CAPTURE_TIMEOUT_MS = 4_000L
 // A vendor Night extension merges several frames inside the HAL — seconds, not one frame.
 private const val EXTENSION_CAPTURE_TIMEOUT_MS = 15_000L
+// A burst times out as a whole: frames × 1.5 s + 1 s (design doc 03 §3.2.3).
+private const val BURST_FRAME_TIMEOUT_MS = 1_500L
+private const val BURST_EXTRA_TIMEOUT_MS = 1_000L
+// After an abort, how long to wait for the HAL to report the sequence ended.
+private const val BURST_QUIESCE_TIMEOUT_MS = 1_000L
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -810,7 +816,100 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         }
     }
 
+    /**
+     * Night's frames in one Camera2 burst (design doc 03 §3.2.1, §3.2.3):
+     * back to back at the same settings, so less moves between them than
+     * with separate shots. Each frame is matched to its own request by
+     * timestamp; the burst times out as a whole (frames × 1.5 s + 1 s), and
+     * on timeout or cancellation what's still in flight is aborted and its
+     * late images dropped. The camera is released only once the burst's
+     * sequence has finished (quiescence), so the next shot can't overlap it.
+     */
+    override suspend fun captureBurst(count: Int): List<ByteArray> = lifecycleMutex.withLock {
+        require(count > 0) { "burst of $count" }
+        withContext(cameraDispatcher) {
+            val session = captureSession
+            val device = cameraDevice
+            val reader = imageReader
+            if (session == null || device == null || reader == null) error("Camera not open")
+            val matcher = frameMatcher
+            val jobs = LongArray(count)
+            val results = arrayOfNulls<Result<ByteArray>>(count)
+            val sequenceEnded = CompletableDeferred<Unit>()
+
+            try {
+                withTimeoutOrNull(count * BURST_FRAME_TIMEOUT_MS + BURST_EXTRA_TIMEOUT_MS) {
+                    suspendCancellableCoroutine { continuation ->
+                        var remaining = count
+                        for (i in 0 until count) {
+                            jobs[i] = matcher.begin { result ->
+                                results[i] = result
+                                remaining--
+                                if (remaining == 0 && continuation.isActive) continuation.resumeWith(Result.success(Unit))
+                            }
+                        }
+                        val requests = (0 until count).map { i ->
+                            stillRequestBuilder(device, reader).apply {
+                                // Each frame must be a new exposure, not one from the ZSL ring buffer.
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && supportsRequestKey(CaptureRequest.CONTROL_ENABLE_ZSL)) {
+                                    set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
+                                }
+                                setTag(i)
+                            }.build()
+                        }
+                        try {
+                            session.captureBurst(
+                                requests,
+                                object : CameraCaptureSession.CaptureCallback() {
+                                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                                        (request.tag as? Int)?.let { matcher.onStarted(jobs[it], timestamp) }
+                                    }
+
+                                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                                        (request.tag as? Int)?.let { matcher.onFailed(jobs[it], IllegalStateException("Burst frame failed: reason=${failure.reason}")) }
+                                    }
+
+                                    override fun onCaptureSequenceCompleted(session: CameraCaptureSession, sequenceId: Int, frameNumber: Long) {
+                                        sequenceEnded.complete(Unit)
+                                    }
+
+                                    override fun onCaptureSequenceAborted(session: CameraCaptureSession, sequenceId: Int) {
+                                        sequenceEnded.complete(Unit)
+                                    }
+                                },
+                                cameraHandler
+                            )
+                        } catch (e: Exception) {
+                            jobs.forEach { matcher.onFailed(it, e) }
+                            sequenceEnded.complete(Unit)
+                        }
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    val inFlight = jobs.filter { matcher.isWaiting(it) }
+                    if (inFlight.isNotEmpty()) {
+                        Log.w(TAG, "burst: ${inFlight.size} of $count frames still in flight, aborting")
+                        inFlight.forEach { matcher.cancel(it) }
+                        abortStillCapture(session)
+                    }
+                    // Quiescence: don't free the camera while the HAL still works on this burst.
+                    if (withTimeoutOrNull(BURST_QUIESCE_TIMEOUT_MS) { sequenceEnded.await() } == null) {
+                        Log.w(TAG, "burst: no sequence end within ${BURST_QUIESCE_TIMEOUT_MS} ms")
+                    }
+                }
+            }
+            val frames = results.mapNotNull { it?.getOrNull() }
+            Log.i(TAG, "burst: ${frames.size} of $count frames")
+            if (frames.isEmpty()) error("Burst returned no frames")
+            frames
+        }
+    }
+
     private fun buildStillRequest(device: CameraDevice, reader: ImageReader): CaptureRequest =
+        stillRequestBuilder(device, reader).build()
+
+    private fun stillRequestBuilder(device: CameraDevice, reader: ImageReader): CaptureRequest.Builder =
         device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).also {
             it.addTarget(reader.surface)
             IspTuning.applyToCapture(it, flashMode, isFrontCamera, supportsVendorAwb, jpegQuality)
@@ -839,7 +938,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             } else {
                 it.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
             }
-        }.build()
+        }
 
     private fun abortStillCapture(session: CameraCaptureSession) {
         if (session !== captureSession) return

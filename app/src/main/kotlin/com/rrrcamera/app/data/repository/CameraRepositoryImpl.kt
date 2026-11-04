@@ -1,14 +1,11 @@
 package com.rrrcamera.app.data.repository
 
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.location.Location
-import android.net.Uri
 import com.rrrcamera.app.camera.CameraDevicePort
 import com.rrrcamera.app.camera.PhysicalLens
 import com.rrrcamera.app.camera.RecordingEvent
 import com.rrrcamera.app.camera.RecordingResult
-import com.rrrcamera.app.camera.decodeUprightJpeg
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.data.model.CameraConfig
@@ -27,7 +24,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM_RATIO = 10f
 
@@ -43,7 +39,6 @@ private const val MAX_ZOOM_RATIO = 10f
  */
 class CameraRepositoryImpl(
     private val cameraEngine: CameraDevicePort,
-    private val galleryRepository: GalleryRepository,
     settingsRepository: SettingsRepository,
     scope: CoroutineScope,
     // Device facts, from DeviceCameraCache on the phone; tests pass their own.
@@ -172,10 +167,19 @@ class CameraRepositoryImpl(
     }
 
     // The still carries GPS only when the user turned "Save location" on.
-    private suspend fun captureStillTagged(): ByteArray {
+    override suspend fun captureFrame(): ByteArray {
         cameraEngine.setJpegLocation(if (saveLocation) location() else null)
         return cameraEngine.captureStill()
     }
+
+    override suspend fun captureBurst(count: Int): List<ByteArray> {
+        cameraEngine.setJpegLocation(if (saveLocation) location() else null)
+        return cameraEngine.captureBurst(count)
+    }
+
+    // Extension sessions don't take a GPS key, so "Save location" doesn't tag these.
+    override suspend fun captureExtensionFrame(extension: Int): ByteArray =
+        cameraEngine.captureExtensionStill(extension, intent.value.mode)
 
     override val isRecording: StateFlow<Boolean> = cameraEngine.isRecording
     override val recordingResults: StateFlow<RecordingEvent?> = cameraEngine.recordingResults
@@ -185,36 +189,6 @@ class CameraRepositoryImpl(
         openedCameraId = null
         _sessionGeneration.update { it + 1 }
         cameraEngine.close()
-    }
-
-    override suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
-        savePending(displayName, captureStillTagged(), transform)
-    }
-
-    // The vendor engine already did its processing: with no transform its
-    // JPEG is saved as it is (its EXIF too). Extension sessions don't take
-    // a GPS key, so "Save location" doesn't tag these.
-    override suspend fun capturePendingExtensionPhoto(displayName: String, extension: Int, transform: (suspend (Bitmap) -> Bitmap)?): Result<Uri> = runCatching {
-        val jpeg = cameraEngine.captureExtensionStill(extension, intent.value.mode)
-        if (transform == null) galleryRepository.createPendingPhotoFromJpeg(displayName, jpeg) else savePending(displayName, jpeg, transform)
-    }
-
-    private suspend fun savePending(displayName: String, jpeg: ByteArray, transform: (suspend (Bitmap) -> Bitmap)?): Uri {
-        // Decoded here on Default, not on the camera thread (doc 03 P6).
-        val decoded = withContext(Dispatchers.Default) { decodeUprightJpeg(jpeg) }
-            ?: error("Could not decode captured JPEG")
-        var bitmap = decoded
-        return try {
-            if (transform != null) bitmap = transform(decoded)
-            galleryRepository.createPendingPhoto(displayName, bitmap, intent.value.jpegQuality, exifSource = jpeg)
-        } finally {
-            bitmap.recycle()
-            if (decoded !== bitmap) decoded.recycle()
-        }
-    }
-
-    override suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri> = runCatching {
-        galleryRepository.createPendingPhotoFromJpeg(displayName, captureStillTagged())
     }
 
     // Both video calls rebuild the capture session (TEMPLATE_RECORD and back),

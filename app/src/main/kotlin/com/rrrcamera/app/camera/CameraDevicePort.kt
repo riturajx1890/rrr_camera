@@ -38,6 +38,14 @@ interface CameraDevicePort {
     suspend fun captureStill(): ByteArray
 
     /**
+     * [count] stills at the same settings in one burst (Night). Times out as a
+     * whole, aborts what's still in flight, and returns only once the camera
+     * has finished with every request (design doc 03 §3.2.3). Failed frames
+     * are left out; throws if none arrived.
+     */
+    suspend fun captureBurst(count: Int): List<ByteArray>
+
+    /**
      * One still processed by the phone maker.s own engine for a Camera2
      * extension (e.g. EXTENSION_NIGHT), then back to the normal session in
      * [mode]. Throws when unsupported or failed — the caller falls back.

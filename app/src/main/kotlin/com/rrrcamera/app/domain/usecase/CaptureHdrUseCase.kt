@@ -1,10 +1,7 @@
 package com.rrrcamera.app.domain.usecase
 
-import android.graphics.Bitmap
-import android.net.Uri
 import com.rrrcamera.app.camera.HdrMerge
 import com.rrrcamera.app.camera.hdrBracketSteps
-import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.profiles.BaseFilter
@@ -29,87 +26,65 @@ private const val AE_SETTLE_DELAY_MS = 400L
  *
  * This is 3 sequential captures, not a single burst request: a burst with
  * different compensation values gives AE no time to converge per frame
- * (design doc 03 §3.2.2), so it needs roughly 1-2 seconds and a genuinely
- * still scene — unlike Night Mode's burst (a different feature, built for
- * handheld low-light shots).
+ * (design doc 03 §3.2.2), so it needs a still scene for about a second.
  *
  * Bracketing goes through CameraRepository.setExposureCompensation, the
  * same shared state ExposureSlider reads — so the slider visibly sweeps
- * under → normal → over → back to normal during capture. That's left as-is
- * rather than hidden: it's a real, honest signal to the user that a
- * multi-frame capture is in progress and to hold still, the same way a
- * burst-capture indicator would.
+ * under → normal → over → back during capture: an honest "hold still" signal.
  *
- * All three frames are pending (never visible in the gallery); only the
- * fused normal frame is published, and the brackets are deleted whatever
- * happens.
+ * The brackets stay in memory as JPEG bytes and are never saved; only the
+ * fused photo is, with the normal frame's EXIF.
  */
 class CaptureHdrUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository
 ) {
-    suspend operator fun invoke(filter: BaseFilter? = null): Result<MediaItem.Photo> = runCatching {
+    suspend fun acquire(filter: BaseFilter? = null): PendingShot {
         val config = cameraRepository.config.value
         val base = config.exposureCompensation
+        val quality = config.jpegQuality
+        val displayName = "RRR_HDR_${System.currentTimeMillis()}"
         val (under, over) = hdrBracketSteps(base, config.exposureStep, config.exposureMin, config.exposureMax, BRACKET_EV)
 
-        val captured = mutableListOf<Uri>()
-        var kept: Uri? = null
-        try {
-            if (under == base && over == base) {
-                // The EV range leaves no room for a bracket: a plain shot.
-                val normalUri = captureAt(base, "RRR_HDR_${System.currentTimeMillis()}").also { captured += it }
-                applyLookToSaved(normalUri, null, filter, config.jpegQuality)
-                kept = normalUri
-                return@runCatching galleryRepository.publishOrDiscard(normalUri)
-            }
+        // The EV range leaves no room for a bracket: a plain shot.
+        if (under == base && over == base) {
+            val normal = cameraRepository.captureFrame()
+            return PendingShot { CaptureOutcome(galleryRepository.saveWithLook(displayName, normal, filter, quality)) }
+        }
 
-            val underUri = captureAt(under, "RRR_HDR_UNDER_${System.currentTimeMillis()}").also { captured += it }
-            val normalUri = captureAt(base, "RRR_HDR_${System.currentTimeMillis()}").also { captured += it }
-            val overUri = captureAt(over, "RRR_HDR_OVER_${System.currentTimeMillis()}").also { captured += it }
+        val frames = try {
+            listOf(under, base, over).map { steps -> captureAt(steps) }
+        } finally {
+            withContext(NonCancellable) { cameraRepository.setExposureCompensation(base) }
+        }
+        val (underJpeg, normalJpeg, overJpeg) = frames
 
-            // If reading or fusing fails (an OutOfMemoryError holding 3
+        return PendingShot {
+            // If decoding or fusing fails (an OutOfMemoryError holding 3
             // full-resolution frames at once was a real cause on-device), the
-            // normal frame is saved as it is — better than losing the shot.
-            val exifOrientation = galleryRepository.readExifOrientation(normalUri)
+            // normal frame is saved — better than losing the shot.
             val fused = stageOrNull("HDR fuse") {
-                val frames = listOf(underUri, normalUri, overUri).map { galleryRepository.readPhotoBitmap(it) }
+                val decoded = listOf(underJpeg, normalJpeg, overJpeg).map { decodeFrame(it) }
                 try {
-                    HdrMerge.fuse(frames)
+                    HdrMerge.fuse(decoded)
                 } finally {
-                    frames.forEach { it.recycle() }
+                    decoded.forEach { it.recycle() }
                 }
             }
-            // Not fused (brackets didn't line up, or the stage failed): the
-            // normal frame is kept, still with the chosen look.
-            applyLookToSaved(normalUri, fused, filter, config.jpegQuality, exifOrientation)
-            kept = normalUri
-            galleryRepository.publishOrDiscard(normalUri)
-        } finally {
-            withContext(NonCancellable) {
-                cameraRepository.setExposureCompensation(base)
-                captured.filter { it != kept }.forEach { galleryRepository.discard(it) }
+            val photo = if (fused != null) {
+                galleryRepository.saveProcessed(displayName, applyLook(fused, filter), exifSource = normalJpeg, jpegQuality = quality)
+            } else {
+                galleryRepository.saveWithLook(displayName, normalJpeg, filter, quality)
             }
+            CaptureOutcome(photo)
         }
     }
 
-    /**
-     * Writes [processed] (or, when there's none, the saved frame itself if a
-     * look is chosen) back to [uri] with [filter] applied. Nothing to do for
-     * an unprocessed shot with no look.
-     */
-    private suspend fun applyLookToSaved(uri: Uri, processed: Bitmap?, filter: BaseFilter?, jpegQuality: Int, orientation: Int? = null) {
-        val source = processed ?: if (filter.isLook()) stageOrNull("decode") { galleryRepository.readPhotoBitmap(uri) } else null
-        source ?: return
-        val exifOrientation = orientation ?: galleryRepository.readExifOrientation(uri)
-        val finalPhoto = applyLook(source, filter)
-        galleryRepository.overwritePhoto(uri, finalPhoto, exifOrientation, jpegQuality)
-        finalPhoto.recycle()
-    }
+    suspend operator fun invoke(filter: BaseFilter? = null): Result<CaptureOutcome> = runCatching { acquire(filter).process() }
 
-    private suspend fun captureAt(exposureSteps: Int, displayName: String): Uri {
+    private suspend fun captureAt(exposureSteps: Int): ByteArray {
         cameraRepository.setExposureCompensation(exposureSteps)
         delay(AE_SETTLE_DELAY_MS)
-        return cameraRepository.capturePendingPhoto(displayName).getOrThrow()
+        return cameraRepository.captureFrame()
     }
 }

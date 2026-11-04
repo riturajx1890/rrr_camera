@@ -197,7 +197,7 @@ class CameraViewModel(
                 HdrMode.ON -> captureHdrUseCase(filter)
                 HdrMode.AUTO -> captureAutoHdrUseCase(filter)
             }
-            val photo = result.getOrThrow()
+            val photo = result.getOrThrow().photo
             Log.i(TAG, "capturePhoto: success, uri=${photo.uri}")
             _lastCapturedPhoto.value = photo
             detectSceneAfterCapture(photo.uri)
@@ -226,7 +226,7 @@ class CameraViewModel(
         val frameCount = _nightFrameCount.value
         Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, filter=${filter?.id}, timer=${settings.value.timerSeconds}s")
         launchCapture("captureNightPhoto") {
-            val photo = captureNightUseCase(frameCount, filter).getOrThrow()
+            val photo = captureNightUseCase(frameCount, filter).getOrThrow().photo
             Log.i(TAG, "captureNightPhoto: success, uri=${photo.uri}")
             _lastCapturedPhoto.value = photo
             detectSceneAfterCapture(photo.uri)

@@ -3,7 +3,6 @@ package com.rrrcamera.app.domain.usecase
 import android.graphics.Bitmap
 import com.rrrcamera.app.camera.BokehBlur
 import com.rrrcamera.app.camera.SkinToneCorrection
-import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.DepthEstimator
@@ -14,9 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val ML_MODEL_SIZE = 256
-
-/** [depthPreview] is null when the ML stages failed and the photo was saved without blur. */
-data class PortraitCaptureResult(val photo: MediaItem.Photo, val depthPreview: Bitmap?)
 
 /**
  * Combines Step 26's segmentation mask and Step 27's depth map into a
@@ -38,13 +34,12 @@ class CapturePortraitUseCase(
      * blur computeBlurAmount produces and 0 is no blur at all — see
      * PortraitBokehSlider for the f-stop framing on top of this.
      */
-    suspend operator fun invoke(bokehIntensity: Float = 1f, filter: BaseFilter? = null): Result<PortraitCaptureResult> = runCatching {
+    suspend fun acquire(bokehIntensity: Float = 1f, filter: BaseFilter? = null): PendingShot {
         val displayName = "RRR_PORTRAIT_${System.currentTimeMillis()}"
-        val uri = cameraRepository.capturePendingPhoto(displayName).getOrThrow()
-        try {
-            val exifOrientation = galleryRepository.readExifOrientation(uri)
-            val original = galleryRepository.readPhotoBitmap(uri)
-
+        val quality = cameraRepository.config.value.jpegQuality
+        val jpeg = cameraRepository.captureFrame()
+        return PendingShot {
+            val original = decodeFrame(jpeg)
             // If a model or the blur fails (OOM included), the plain photo is
             // saved — the fallback rule in design doc 03 §3.3.
             val result = stageOrNull("portrait") {
@@ -52,23 +47,25 @@ class CapturePortraitUseCase(
                 val depth = depthEstimator.estimateDepth(original)
                 process(original, mask, depth, bokehIntensity) to depth
             }
-            var depthPreview: Bitmap? = null
+            val depthPreview = result?.let { (_, depth) -> depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE) }
+            val blurred = result?.first
+            if (blurred !== original && blurred != null) original.recycle()
             // The chosen look goes on last, over the blur — or over the plain
             // photo when the portrait stage failed.
-            val processed = result?.first ?: original.takeIf { filter.isLook() }
-            if (processed != null) {
-                val finalPhoto = applyLook(processed, filter)
-                galleryRepository.overwritePhoto(uri, finalPhoto, exifOrientation, cameraRepository.config.value.jpegQuality)
-                if (finalPhoto !== original) finalPhoto.recycle()
+            val photo = when {
+                blurred != null -> galleryRepository.saveProcessed(displayName, applyLook(blurred, filter), exifSource = jpeg, jpegQuality = quality)
+                filter.isLook() -> galleryRepository.saveProcessed(displayName, applyLook(original, filter), exifSource = jpeg, jpegQuality = quality)
+                else -> {
+                    original.recycle()
+                    galleryRepository.saveUnprocessed(displayName, jpeg)
+                }
             }
-            result?.let { (_, depth) -> depthPreview = depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE) }
-            if (!original.isRecycled) original.recycle()
-            PortraitCaptureResult(galleryRepository.publishOrDiscard(uri), depthPreview)
-        } catch (e: Throwable) {
-            galleryRepository.discard(uri)
-            throw e
+            CaptureOutcome(photo, depthPreview)
         }
     }
+
+    suspend operator fun invoke(bokehIntensity: Float = 1f, filter: BaseFilter? = null): Result<CaptureOutcome> =
+        runCatching { acquire(bokehIntensity, filter).process() }
 
     /** Lower-level helper for processing an already-obtained bitmap directly, without going through a camera capture. */
     suspend fun blurBackground(photo: Bitmap, bokehIntensity: Float = 1f): Bitmap = withContext(Dispatchers.Default) {

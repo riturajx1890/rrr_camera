@@ -1,8 +1,6 @@
 package com.rrrcamera.app.data.repository
 
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.net.Uri
 import com.rrrcamera.app.camera.RecordingEvent
 import com.rrrcamera.app.camera.RecordingResult
 import com.rrrcamera.app.data.model.CameraConfig
@@ -29,29 +27,26 @@ interface CameraRepository {
      */
     suspend fun pauseCamera()
 
-    /**
-     * Takes one still and writes it as a PENDING photo (not visible in any
-     * gallery yet). The caller must publish or delete it — see
-     * GalleryRepository.createPendingPhoto.
-     * [transform] runs on the decoded upright photo before its one encode
-     * (e.g. CleanPhoto); the camera EXIF is still copied.
-     */
-    suspend fun capturePendingPhoto(displayName: String, transform: (suspend (Bitmap) -> Bitmap)? = null): Result<Uri>
+    // Frames, not files (design doc 03 §3.2.1): a capture returns the HAL's
+    // JPEG bytes and saves nothing, so no burst frame ever reaches MediaStore
+    // and the camera is free as soon as the bytes are in. Processing and the
+    // one save happen afterwards, off the camera (domain/usecase).
+
+    /** One still, as the HAL's JPEG bytes (GPS in its EXIF only when "Save location" is on). */
+    suspend fun captureFrame(): ByteArray
 
     /**
-     * Same, but the camera's JPEG is saved exactly as the HAL produced it —
-     * no decode, no re-encode, EXIF and colour profile intact. For shots no
-     * stage will process. The pixels stay in sensor orientation with the
-     * EXIF orientation tag, which every viewer applies.
+     * [count] stills at the same settings in one Camera2 burst. Frames that
+     * failed are left out, so the list can be shorter; throws if none arrived.
      */
-    suspend fun capturePendingPhotoPassthrough(displayName: String): Result<Uri>
+    suspend fun captureBurst(count: Int): List<ByteArray>
 
     /**
-     * A pending photo from the phone maker.s own engine for a Camera2
-     * extension (image-quality plan U-Ext). Fails when the extension is
-     * unsupported or errors — the caller falls back to rrr.s processing.
+     * One still from the phone maker's own engine for a Camera2 extension
+     * (image-quality plan U-Ext). Throws when unsupported or failed — the
+     * caller falls back to rrr's processing.
      */
-    suspend fun capturePendingExtensionPhoto(displayName: String, extension: Int, transform: (suspend (Bitmap) -> Bitmap)? = null): Result<Uri>
+    suspend fun captureExtensionFrame(extension: Int): ByteArray
 
     /** No periodic Status event the way CameraX's VideoRecordEvent had (MediaRecorder has nothing equivalent) — VideoViewModel drives its own duration ticker off [isRecording] instead. */
     suspend fun startVideoRecording(): Result<Unit>
