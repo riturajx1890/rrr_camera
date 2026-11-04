@@ -42,8 +42,7 @@ class CapturePhotoUseCase(
         val superRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
         val quality = config.jpegQuality
         return PendingShot {
-            val photo = develop(decodeFrame(jpeg), superRes, filter)
-            CaptureOutcome(galleryRepository.saveProcessed(displayName, photo, exifSource = jpeg, jpegQuality = quality))
+            CaptureOutcome(galleryRepository.saveDeveloped(displayName, jpeg, quality) { decoded -> develop(decoded, superRes, filter) })
         }
     }
 

@@ -39,26 +39,21 @@ class CapturePortraitUseCase(
         val quality = cameraRepository.config.value.jpegQuality
         val jpeg = cameraRepository.captureFrame()
         return PendingShot {
-            val original = decodeFrame(jpeg)
-            // If a model or the blur fails (OOM included), the plain photo is
-            // saved — the fallback rule in design doc 03 §3.3.
-            val result = stageOrNull("portrait") {
-                val mask = segmentationEngine.segment(original)
-                val depth = depthEstimator.estimateDepth(original)
-                process(original, mask, depth, bokehIntensity) to depth
-            }
-            val depthPreview = result?.let { (_, depth) -> depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE) }
-            val blurred = result?.first
-            if (blurred !== original && blurred != null) original.recycle()
-            // The chosen look goes on last, over the blur — or over the plain
-            // photo when the portrait stage failed.
-            val photo = when {
-                blurred != null -> galleryRepository.saveProcessed(displayName, applyLook(blurred, filter), exifSource = jpeg, jpegQuality = quality)
-                filter.isLook() -> galleryRepository.saveProcessed(displayName, applyLook(original, filter), exifSource = jpeg, jpegQuality = quality)
-                else -> {
-                    original.recycle()
-                    galleryRepository.saveUnprocessed(displayName, jpeg)
+            var depthPreview: Bitmap? = null
+            val photo = galleryRepository.saveDeveloped(displayName, jpeg, quality) { original ->
+                // If a model or the blur fails (OOM included), the plain photo is
+                // saved — the fallback rule in design doc 03 §3.3.
+                val result = stageOrNull("portrait") {
+                    val mask = segmentationEngine.segment(original)
+                    val depth = depthEstimator.estimateDepth(original)
+                    process(original, mask, depth, bokehIntensity) to depth
                 }
+                depthPreview = result?.let { (_, depth) -> depthToPreviewBitmap(depth, ML_MODEL_SIZE, ML_MODEL_SIZE) }
+                val blurred = result?.first
+                if (blurred != null && blurred !== original) original.recycle()
+                // The chosen look goes on last, over the blur — or over the plain
+                // photo when the portrait stage failed.
+                applyLook(blurred ?: original, filter)
             }
             CaptureOutcome(photo, depthPreview)
         }

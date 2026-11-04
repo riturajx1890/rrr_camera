@@ -68,13 +68,27 @@ internal suspend fun GalleryRepository.saveProcessed(displayName: String, photo:
 internal suspend fun GalleryRepository.saveUnprocessed(displayName: String, jpeg: ByteArray): MediaItem.Photo =
     publishOrDiscard(createPendingPhotoFromJpeg(displayName, jpeg))
 
-/** [jpeg] with the chosen look, or saved exactly as the camera made it when there's none. */
+/** [jpeg] with the chosen look, or saved exactly as the camera made it when there's none (or it can't be decoded). */
 internal suspend fun GalleryRepository.saveWithLook(displayName: String, jpeg: ByteArray, filter: BaseFilter?, jpegQuality: Int): MediaItem.Photo =
-    if (filter.isLook()) {
-        saveProcessed(displayName, applyLook(decodeFrame(jpeg), filter), exifSource = jpeg, jpegQuality = jpegQuality)
-    } else {
-        saveUnprocessed(displayName, jpeg)
-    }
+    saveDeveloped(displayName, jpeg, jpegQuality, develop = if (filter.isLook()) { photo -> applyLook(photo, filter) } else null)
+
+/**
+ * The one save of every shot (design doc 03 §3.2.4, §3.4): [develop] runs
+ * on the decoded upright frame, then one encode with [jpeg]'s camera EXIF.
+ * With no [develop], or when the frame can't even be decoded (out of
+ * memory), the camera's JPEG is saved as it is — the user always gets a
+ * photo, and a passthrough keeps the HAL's EXIF and orientation untouched.
+ */
+internal suspend fun GalleryRepository.saveDeveloped(
+    displayName: String,
+    jpeg: ByteArray,
+    jpegQuality: Int,
+    develop: (suspend (Bitmap) -> Bitmap)?
+): MediaItem.Photo {
+    if (develop == null) return saveUnprocessed(displayName, jpeg)
+    val decoded = stageOrNull("decode") { decodeFrame(jpeg) } ?: return saveUnprocessed(displayName, jpeg)
+    return saveProcessed(displayName, develop(decoded), exifSource = jpeg, jpegQuality = jpegQuality)
+}
 
 /** Publishes [pending] and reads it back. If publishing fails, the pending photo is deleted. */
 internal suspend fun GalleryRepository.publishOrDiscard(pending: Uri): MediaItem.Photo {
