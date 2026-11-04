@@ -102,7 +102,9 @@ fun CameraScreen(
     onNavigateToGallery: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isCapturing by cameraViewModel.isCapturing.collectAsStateWithLifecycle()
+    val isAcquiring by cameraViewModel.isAcquiring.collectAsStateWithLifecycle()
+    val canShoot by cameraViewModel.canShoot.collectAsStateWithLifecycle()
+    val processingCount by cameraViewModel.processingCount.collectAsStateWithLifecycle()
     val config by cameraViewModel.config.collectAsStateWithLifecycle()
     val settings by cameraViewModel.settings.collectAsStateWithLifecycle()
     val isRecording by videoViewModel.isRecording.collectAsStateWithLifecycle()
@@ -121,8 +123,9 @@ fun CameraScreen(
     val cameraStatus by cameraViewModel.cameraStatus.collectAsStateWithLifecycle()
     val captureError by cameraViewModel.captureError.collectAsStateWithLifecycle()
     val recordingError by videoViewModel.recordingError.collectAsStateWithLifecycle()
-    // Flip, mode switch and gallery would tear the session down mid-shot or mid-recording.
-    val isBusy = isCapturing || isRecording
+    // Flip, mode switch and gallery would tear the session down while frames are
+    // being taken or a video records. Processing a shot needs no camera: they stay usable.
+    val isBusy = isAcquiring || isRecording
 
     val lastMedia = remember(lastCapturedPhoto, lastRecordedVideo) {
         val photo = lastCapturedPhoto
@@ -485,14 +488,14 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = isCapturing, onClick = onNavigateToGallery, enabled = !isBusy)
+                GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = processingCount > 0, onClick = onNavigateToGallery, enabled = !isBusy)
                 StillShutter(
                     onCapture = when (config.mode) {
                         CaptureMode.PORTRAIT -> { { cameraViewModel.capturePortraitPhoto(selectedFilter) } }
                         CaptureMode.NIGHT -> { { cameraViewModel.captureNightPhoto(selectedFilter) } }
                         else -> { { cameraViewModel.capturePhoto(selectedFilter) } }
                     },
-                    isCapturing = isCapturing
+                    isCapturing = !canShoot
                 )
                 FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
             }

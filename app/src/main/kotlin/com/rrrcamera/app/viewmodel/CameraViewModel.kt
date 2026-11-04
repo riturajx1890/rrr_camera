@@ -27,12 +27,15 @@ import com.rrrcamera.app.domain.usecase.CapturePortraitUseCase
 import com.rrrcamera.app.domain.usecase.DetectSceneUseCase
 import com.rrrcamera.app.domain.usecase.SwitchLensUseCase
 import com.rrrcamera.app.profiles.BaseFilter
-import kotlin.coroutines.cancellation.CancellationException
+import com.rrrcamera.app.domain.capture.CaptureCoordinator
+import com.rrrcamera.app.domain.usecase.CaptureOutcome
+import com.rrrcamera.app.domain.usecase.PendingShot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,6 +48,7 @@ private const val CAPTURE_FAILED_MESSAGE = "Photo couldn't be saved — try agai
 class CameraViewModel(
     private val cameraRepository: CameraRepository,
     private val cameraSession: CameraSessionController,
+    private val captureCoordinator: CaptureCoordinator<CaptureOutcome>,
     private val capturePhotoUseCase: CapturePhotoUseCase,
     private val captureHdrUseCase: CaptureHdrUseCase,
     private val capturePortraitUseCase: CapturePortraitUseCase,
@@ -70,43 +74,56 @@ class CameraViewModel(
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
-    private val _isCapturing = MutableStateFlow(false)
-    val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
+    // Shots run on the app-scoped CaptureCoordinator (design doc 03 §3.5):
+    // the shutter is blocked only while the frames are being taken, and the
+    // processing carries on in the background — and past this screen.
+
+    /** Frames are being taken (timer included): flip, mode and gallery wait. */
+    val isAcquiring: StateFlow<Boolean> = captureCoordinator.isAcquiring
+
+    /** The shutter can take another shot now. */
+    val canShoot: StateFlow<Boolean> = captureCoordinator.canShoot
+
+    /** Shots taken but not saved yet — the thumbnail's spinner. */
+    val processingCount: StateFlow<Int> = captureCoordinator.processingCount
 
     // Durable until dismissed (design doc 01 §4.4): a failed shot used to
     // only reach logcat, so the user tapped the shutter and nothing happened.
-    private val _captureError = MutableStateFlow<String?>(null)
-    val captureError: StateFlow<String?> = _captureError.asStateFlow()
+    val captureError: StateFlow<String?> = captureCoordinator.hasFailure
+        .map { if (it) CAPTURE_FAILED_MESSAGE else null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    fun dismissCaptureError() {
-        _captureError.value = null
+    fun dismissCaptureError() = captureCoordinator.dismissFailure()
+
+    /** The newest saved photo, for the gallery thumbnail. */
+    val lastCapturedPhoto: StateFlow<MediaItem.Photo?> = captureCoordinator.lastSaved
+        .map { it?.outcome?.photo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, captureCoordinator.lastSaved.value?.outcome?.photo)
+
+    /** Takes a shot: the timer, then [acquire]'s frames; the coordinator processes and saves it. */
+    private fun shoot(name: String, acquire: suspend () -> PendingShot) {
+        val delaySeconds = settings.value.timerSeconds
+        val accepted = captureCoordinator.submit(name) {
+            if (delaySeconds > 0) delay(delaySeconds * 1000L)
+            val shot = acquire()
+            shot::process
+        }
+        if (!accepted) Log.d(TAG, "$name: shutter busy, ignored")
     }
 
-    /**
-     * Runs one capture with the shutter blocked. isCapturing is reset in
-     * finally, so a cancelled or crashed capture can't leave the shutter dead.
-     */
-    private fun launchCapture(name: String, block: suspend () -> Unit) {
-        if (_isCapturing.value) return
-        _isCapturing.value = true
+    init {
+        // A photo capture keeps the session up while its frames are taken (the
+        // controller gives it ≤ 2 s if the app is left). Processing needs no camera.
+        viewModelScope.launch { captureCoordinator.isAcquiring.collect { cameraSession.setCaptureBusy(it) } }
+        // Every saved shot: the depth preview for Portrait, and a scene suggestion.
         viewModelScope.launch {
-            try {
-                val delaySeconds = settings.value.timerSeconds
-                if (delaySeconds > 0) delay(delaySeconds * 1000L)
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.e(TAG, "$name: failed", e)
-                _captureError.value = CAPTURE_FAILED_MESSAGE
-            } finally {
-                _isCapturing.value = false
+            captureCoordinator.lastSaved.drop(1).collect { saved ->
+                val outcome = saved?.outcome ?: return@collect
+                outcome.depthPreview?.let { _lastPortraitDepthPreview.value = it }
+                detectSceneAfterCapture(outcome.photo.uri)
             }
         }
     }
-
-    private val _lastCapturedPhoto = MutableStateFlow<MediaItem.Photo?>(null)
-    val lastCapturedPhoto: StateFlow<MediaItem.Photo?> = _lastCapturedPhoto.asStateFlow()
 
     fun cyclePhotoTimer() {
         val next = when (settings.value.timerSeconds) {
@@ -188,19 +205,15 @@ class CameraViewModel(
     fun capturePhoto(filter: BaseFilter?) {
         val hdrMode = settings.value.hdrMode
         Log.d(TAG, "capturePhoto: starting, filter=${filter?.id}, hdrMode=$hdrMode, timer=${settings.value.timerSeconds}s")
-        launchCapture("capturePhoto") {
+        shoot("photo/$hdrMode") {
             // Every path applies the filter as its last stage (applyLook), HDR included.
             // HDR brackets via exposure compensation, which a locked AE ignores (all frames would come out identical).
             if (hdrMode != HdrMode.OFF) releaseLockForExposureChange()
-            val result = when (hdrMode) {
-                HdrMode.OFF -> capturePhotoUseCase(filter)
-                HdrMode.ON -> captureHdrUseCase(filter)
-                HdrMode.AUTO -> captureAutoHdrUseCase(filter)
+            when (hdrMode) {
+                HdrMode.OFF -> capturePhotoUseCase.acquire(filter)
+                HdrMode.ON -> captureHdrUseCase.acquire(filter)
+                HdrMode.AUTO -> captureAutoHdrUseCase.acquire(filter)
             }
-            val photo = result.getOrThrow().photo
-            Log.i(TAG, "capturePhoto: success, uri=${photo.uri}")
-            _lastCapturedPhoto.value = photo
-            detectSceneAfterCapture(photo.uri)
         }
     }
 
@@ -212,25 +225,14 @@ class CameraViewModel(
     fun capturePortraitPhoto(filter: BaseFilter?) {
         val intensity = _bokehIntensity.value
         Log.d(TAG, "capturePortraitPhoto: starting, bokehIntensity=$intensity, filter=${filter?.id}, timer=${settings.value.timerSeconds}s")
-        launchCapture("capturePortraitPhoto") {
-            val result = capturePortraitUseCase(intensity, filter).getOrThrow()
-            Log.i(TAG, "capturePortraitPhoto: success, uri=${result.photo.uri}")
-            _lastCapturedPhoto.value = result.photo
-            _lastPortraitDepthPreview.value = result.depthPreview
-            detectSceneAfterCapture(result.photo.uri)
-        }
+        shoot("portrait") { capturePortraitUseCase.acquire(intensity, filter) }
     }
 
     /** Separate from capturePhoto for the same reason as Portrait — Night's own parameter (frame count) doesn't apply anywhere else. */
     fun captureNightPhoto(filter: BaseFilter?) {
         val frameCount = _nightFrameCount.value
         Log.d(TAG, "captureNightPhoto: starting, frames=$frameCount, filter=${filter?.id}, timer=${settings.value.timerSeconds}s")
-        launchCapture("captureNightPhoto") {
-            val photo = captureNightUseCase(frameCount, filter).getOrThrow().photo
-            Log.i(TAG, "captureNightPhoto: success, uri=${photo.uri}")
-            _lastCapturedPhoto.value = photo
-            detectSceneAfterCapture(photo.uri)
-        }
+        shoot("night") { captureNightUseCase.acquire(frameCount, filter) }
     }
 
     // Opening and closing belong to CameraSessionController (design doc 02);
@@ -247,11 +249,6 @@ class CameraViewModel(
     fun retryCamera() {
         Log.d(TAG, "retryCamera")
         cameraSession.retry()
-    }
-
-    init {
-        // A capture running keeps the session up (a lens change waits for it).
-        viewModelScope.launch { _isCapturing.collect { cameraSession.setCaptureBusy(it) } }
     }
 
     fun flipCamera() {

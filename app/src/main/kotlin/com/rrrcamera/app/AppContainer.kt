@@ -6,6 +6,8 @@ import com.rrrcamera.app.camera.CameraEngine
 import com.rrrcamera.app.camera.session.CameraSessionController
 import com.rrrcamera.app.camera.session.cameraAvailability
 import com.rrrcamera.app.data.datasource.LocationSource
+import com.rrrcamera.app.domain.capture.CaptureCoordinator
+import com.rrrcamera.app.domain.usecase.CaptureOutcome
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.core.utils.DeviceCapability
 import com.rrrcamera.app.core.utils.DeviceTier
@@ -70,6 +72,9 @@ class AppContainer(context: Context) {
             cameraAvailable = cameraAvailability(appContext)
         )
     }
+
+    // Takes shots and processes them in the background, past any screen (design doc 03 §3.5).
+    val captureCoordinator by lazy { CaptureCoordinator<CaptureOutcome>(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) }
 
     val deviceTier by lazy { DeviceCapability.overallTier(appContext) }
 

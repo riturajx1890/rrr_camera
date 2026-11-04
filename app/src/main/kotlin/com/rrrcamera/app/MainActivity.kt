@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
                     CameraViewModel(
                         cameraRepository,
                         cameraSession,
+                        captureCoordinator,
                         capturePhotoUseCase,
                         captureHdrUseCase,
                         CapturePortraitUseCase(cameraRepository, galleryRepository, segmentationEngine, depthEstimator),
