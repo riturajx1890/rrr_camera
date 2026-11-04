@@ -234,10 +234,28 @@ engine" gate is already true by accident (see evidence); the container makes it 
 ### Phase 4 — Capture coordinator + acquisition (doc 03 §3.1–3.2, §3.4)
 **Exit gate:** doc 03 §5 coordinator tests pass; passthrough photo keeps HAL EXIF on device; no `RRR_HDR_*`/`RRR_NIGHT_*` row ever visible during a burst.
 
-- [ ] 4.1 `CaptureRecipe` + app-scoped `CaptureCoordinator`, durable `jobs` state (doc 01 §4.4).
-- [ ] 4.2 In-memory frames (no MediaStore round trip), acquisition lease + `AcquisitionQuiescent`, burst abort protocol (doc 03 §3.2.3).
-- [ ] 4.3 HAL JPEG passthrough + EXIF copy on the processed path (doc 03 §3.2.4, §3.4).
-- [ ] 4.4 Two HDR algorithms: manual-sensor burst and AE-compensation sequential (doc 03 §3.2.2). Flash precapture sequence.
+- [~] 4.1 App-scoped `CaptureCoordinator`, durable state (unsaved count, last saved, failure until dismissed) (doc 01 §4.4). *Code + JVM tests done; vivo check open.*
+- [~] 4.2 In-memory frames (no MediaStore round trip), burst abort protocol + quiescence (doc 03 §3.2.3). *Code + JVM tests done; vivo check open.*
+- [~] 4.3 EXIF copy on the processed path; HAL JPEG passthrough when nothing develops a shot or its decode fails (doc 03 §3.2.4, §3.4). *Code done; vivo EXIF check open.*
+- [~] 4.4 Two HDR algorithms: manual-sensor burst and AE-compensation sequential (doc 03 §3.2.2). Flash precapture sequence. *Code + JVM tests done; vivo check open.*
+
+#### Phase 4 — 5W + H (2026-11-04)
+| | |
+|---|---|
+| **What** | A shot is split into *taking the frames* (camera, blocks the shutter) and *processing* (decode → stages → one save, in the background). HDR/Night frames stay in memory; HDR brackets from the real exposure |
+| **Why** | The shutter was blocked through processing (~4 s Photo, ~40 s HDR); burst frames went through MediaStore and back; HDR waited a fixed 400 ms per bracket. Owner: "click photos one after another, processing in background" |
+| **Where** | `domain/capture/CaptureCoordinator`, the five capture use cases (`acquire()` → `PendingShot`), `CameraEngine` (`captureBurst`, `captureBracket`, preview meter, precapture), `CameraRepository` frame API, `CameraViewModel`, `CameraScreen` |
+| **Who / How** | Owner decisions: keep CleanPhoto on every photo (passthrough only as fallback); device checks on the **vivo**; all of 4.1–4.4 |
+
+**Decisions / changes from the plan:**
+- `CaptureRecipe` as data was not needed: each use case's `acquire()` returns its processing half (`PendingShot`); the coordinator is generic over the result.
+- Admission is a count (≤ 2 unsaved shots), processing one at a time; the memory budget stays in Phase 5.
+- No exposure-slider sweep during HDR any more (the engine brackets internally).
+- Plain Photo is not a passthrough by default (owner: CleanPhoto stays).
+
+**JVM:** `CaptureCoordinatorTest` (6), `CaptureAcquireTest` (7, the gallery fails the test if touched while taking frames), `HdrBracketPlanTest` (10). 236 tests, lint 0 errors.
+
+**Open — vivo checks (the phone went offline during the run):** shutter usable again ~0.5 s after a Photo while it processes; Night burst + extension saves one photo and no extra `RRR_` rows; HDR log shows `bracket A` or `bracket B` with no `aeTimeout` in normal light, and a fused result; processed photo keeps `ExposureTime`/`ISO`/`Model` EXIF; flash AUTO shot logs `precapture`; leaving mid-processing still saves the photo.
 
 ### Phase 5 — Resource-aware processing + measurement (doc 03 §3.3, §3.5; doc 01 §1)
 **Exit gate:** doc 04 §6 matrix rows Memory, ML lifecycle, Image quality, Performance pass on the vivo phone + one LOW device.
