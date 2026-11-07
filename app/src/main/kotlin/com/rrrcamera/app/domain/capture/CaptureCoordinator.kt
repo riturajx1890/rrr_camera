@@ -86,8 +86,9 @@ class CaptureCoordinator<R>(
         _isAcquiring.value = true
         _unsaved.update { it + 1 }
         scope.launch {
+            val pressedAt = System.nanoTime()
             val shot = try {
-                acquire()
+                acquire().also { Log.i(TAG, "$name: frames taken in ${msSince(pressedAt)} ms") }
             } catch (e: CancellationException) {
                 _unsaved.update { it - 1 }
                 throw e
@@ -99,15 +100,19 @@ class CaptureCoordinator<R>(
             } finally {
                 _isAcquiring.value = false
             }
-            if (shot != null) process(name, shot)
+            if (shot != null) process(name, shot, pressedAt)
         }
         return true
     }
 
-    private suspend fun process(name: String, shot: Unsaved<R>) {
+    private suspend fun process(name: String, shot: Unsaved<R>, pressedAt: Long) {
         try {
-            val outcome = processing.withLock { withContext(processingDispatcher) { shot() } }
-            Log.i(TAG, "$name: saved")
+            val outcome = processing.withLock {
+                val startedAt = System.nanoTime()
+                withContext(processingDispatcher) { shot() }.also {
+                    Log.i(TAG, "$name: processed in ${msSince(startedAt)} ms, saved ${msSince(pressedAt)} ms after the shutter")
+                }
+            }
             _lastSaved.value = SavedShot(++seq, outcome)
         } catch (e: CancellationException) {
             throw e
@@ -118,6 +123,8 @@ class CaptureCoordinator<R>(
             _unsaved.update { it - 1 }
         }
     }
+
+    private fun msSince(nanos: Long) = (System.nanoTime() - nanos) / 1_000_000
 
     fun dismissFailure() {
         _failure.value = null

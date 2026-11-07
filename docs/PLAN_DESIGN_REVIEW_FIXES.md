@@ -234,10 +234,10 @@ engine" gate is already true by accident (see evidence); the container makes it 
 ### Phase 4 — Capture coordinator + acquisition (doc 03 §3.1–3.2, §3.4)
 **Exit gate:** doc 03 §5 coordinator tests pass; passthrough photo keeps HAL EXIF on device; no `RRR_HDR_*`/`RRR_NIGHT_*` row ever visible during a burst.
 
-- [~] 4.1 App-scoped `CaptureCoordinator`, durable state (unsaved count, last saved, failure until dismissed) (doc 01 §4.4). *Code + JVM tests done; vivo check open.*
-- [~] 4.2 In-memory frames (no MediaStore round trip), burst abort protocol + quiescence (doc 03 §3.2.3). *Code + JVM tests done; vivo check open.*
-- [~] 4.3 EXIF copy on the processed path; HAL JPEG passthrough when nothing develops a shot or its decode fails (doc 03 §3.2.4, §3.4). *Code done; vivo EXIF check open.*
-- [~] 4.4 Two HDR algorithms: manual-sensor burst and AE-compensation sequential (doc 03 §3.2.2). Flash precapture sequence. *Code + JVM tests done; vivo check open.*
+- [x] 4.1 App-scoped `CaptureCoordinator`, durable state (unsaved count, last saved, failure until dismissed) (doc 01 §4.4).
+- [x] 4.2 In-memory frames (no MediaStore round trip), burst abort protocol + quiescence (doc 03 §3.2.3).
+- [x] 4.3 EXIF copy on the processed path; HAL JPEG passthrough when nothing develops a shot or its decode fails (doc 03 §3.2.4, §3.4).
+- [x] 4.4 Two HDR algorithms: manual-sensor burst and AE-compensation sequential (doc 03 §3.2.2). Flash precapture sequence.
 
 #### Phase 4 — 5W + H (2026-11-04)
 | | |
@@ -255,7 +255,20 @@ engine" gate is already true by accident (see evidence); the container makes it 
 
 **JVM:** `CaptureCoordinatorTest` (6), `CaptureAcquireTest` (7, the gallery fails the test if touched while taking frames), `HdrBracketPlanTest` (10). 236 tests, lint 0 errors.
 
-**Open — vivo checks (the phone went offline during the run):** shutter usable again ~0.5 s after a Photo while it processes; Night burst + extension saves one photo and no extra `RRR_` rows; HDR log shows `bracket A` or `bracket B` with no `aeTimeout` in normal light, and a fused result; processed photo keeps `ExposureTime`/`ISO`/`Model` EXIF; flash AUTO shot logs `precapture`; leaving mid-processing still saves the photo.
+#### Phase 4 — vivo results (2026-11-08, V2548, debug build)
+| Check | Result |
+|---|---|
+| Shoot again while processing | Frames taken in 136–282 ms; two shots 0.7 s apart both accepted and both saved (one row each) |
+| Photo timing | Found: CleanPhoto ran on one core, **8.2 s**. Now strips on 4 cores (same output, unit-tested): **2.7–3.3 s**; saved ~4.7 s after the shutter (decode 0.5 s, encode + write 0.35–0.45 s) |
+| Night, vendor extension (1x) | Taken in 2.5 s, saved 52 ms later as the HAL's JPEG, one row |
+| Night, rrr burst (0.6x, no extension) | `burst: 6 of 6 frames` in **0.53 s**, one row. Merge + denoise **30.5 s** in the background → Phase 5 |
+| HDR | `bracket A`: 1/200 s ISO 362 (−2.00 EV), 1/50 s ISO 362 (0), 1/15 s ISO 434 (+2.00 EV); frames in **0.64 s** (was 3 × 400 ms waits + shots). Fused result upright, no ghosting. Fusion **37 s** in the background → Q1 / Phase 5 |
+| EXIF | Processed Photo, rrr Night and HDR carry the camera's Make/Model; the vendor Night JPEG keeps its own EXIF |
+| Flash AUTO | `precapture: entered=true settled=2 in 371 ms`, ZSL off, saved |
+| Home 0.6 s after the shutter | Processing finished in the background (13 s, background CPU limits), photo saved |
+| Note | vivo resets `log.tag` to `I`: run `adb shell setprop log.tag V` and restart the app to see debug lines |
+
+**Open (not Phase 4 gates):** rrr Night merge 30 s and HDR fusion 37 s — speed work for Phase 5 / Q1.
 
 ### Phase 5 — Resource-aware processing + measurement (doc 03 §3.3, §3.5; doc 01 §1)
 **Exit gate:** doc 04 §6 matrix rows Memory, ML lifecycle, Image quality, Performance pass on the vivo phone + one LOW device.

@@ -56,11 +56,13 @@ internal suspend fun decodeFrameProxy(jpeg: ByteArray, minShortSide: Int): Bitma
  * [exifSource] copied over, publishes it and reads it back. [photo] is recycled.
  */
 internal suspend fun GalleryRepository.saveProcessed(displayName: String, photo: Bitmap, exifSource: ByteArray, jpegQuality: Int): MediaItem.Photo {
+    val start = System.nanoTime()
     val pending = try {
         createPendingPhoto(displayName, photo, jpegQuality, exifSource = exifSource)
     } finally {
         photo.recycle()
     }
+    Log.d(TAG, "encode + write: ${(System.nanoTime() - start) / 1_000_000} ms")
     return publishOrDiscard(pending)
 }
 
@@ -115,7 +117,8 @@ internal suspend fun GalleryRepository.discard(uri: Uri) {
  */
 internal suspend fun <T> stageOrNull(name: String, block: suspend () -> T): T? =
     try {
-        block()
+        val start = System.nanoTime()
+        block().also { Log.d(TAG, "$name: ${(System.nanoTime() - start) / 1_000_000} ms") }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {

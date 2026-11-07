@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -123,5 +124,17 @@ class CleanPhotoTest {
         val whole = source.copyOf().also { CleanPhoto.applyPixels(it, w, h, stripRows = h) }
         val strips = source.copyOf().also { CleanPhoto.applyPixels(it, w, h, stripRows = 9) }
         assertArrayEquals(whole, strips)
+    }
+
+    @Test
+    fun `strips on several cores give exactly the one-core result`() = runBlocking {
+        val w = 40
+        val h = 70
+        val source = IntArray(w * h) { random.nextInt() or (0xFF shl 24) }
+        val original = source.copyOf()
+        val oneCore = source.copyOf().also { CleanPhoto.applyPixels(it, w, h, stripRows = 9) }
+        val parallel = CleanPhoto.applyPixelsParallel(source, w, h, stripRows = 9, threads = 4)
+        assertArrayEquals(oneCore, parallel)
+        assertArrayEquals("input left unchanged", original, source)
     }
 }

@@ -3,12 +3,18 @@ package com.rrrcamera.app.camera
 import android.graphics.Bitmap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Rows per strip. With a margin of [CleanTuning.margin] rows each side, a
 // 12 MP frame needs a few MB of working memory instead of several 50 MB
 // float planes.
 private const val STRIP_ROWS = 256
+
+// Cores for the clean-up: leaves the rest for the preview, the UI and the camera thread.
+private const val MAX_THREADS = 4
 
 /**
  * - Luma: self-guided filter (He, Sun & Tang, "Guided Image Filtering", 2010)
@@ -58,8 +64,39 @@ object CleanPhoto {
 
     suspend fun apply(photo: Bitmap): Bitmap = withContext(Dispatchers.Default) {
         val pixels = photo.readArgb()
-        applyPixels(pixels, photo.width, photo.height)
-        createArgbBitmap(pixels, photo.width, photo.height, photo.pixelSpace())
+        val out = applyPixelsParallel(pixels, photo.width, photo.height)
+        createArgbBitmap(out, photo.width, photo.height, photo.pixelSpace())
+    }
+
+    /**
+     * The same result as [applyPixels], with the strips spread over up to
+     * [MAX_THREADS] cores: each strip reads only the original [pixels], so
+     * strips are independent and their order doesn't matter. On one core a
+     * 12 MP photo took 8.2 s on the vivo (2026-11-08). Returns a new array;
+     * [pixels] is left unchanged.
+     */
+    internal suspend fun applyPixelsParallel(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        stripRows: Int = STRIP_ROWS,
+        tuning: CleanTuning = CleanTuning(),
+        threads: Int = MAX_THREADS
+    ): IntArray = coroutineScope {
+        val out = IntArray(pixels.size)
+        val strips = Channel<Int>(Channel.UNLIMITED)
+        (0 until height step stripRows).forEach { strips.trySend(it) }
+        strips.close()
+        val workers = threads.coerceIn(1, Runtime.getRuntime().availableProcessors())
+        repeat(workers) {
+            launch(Dispatchers.Default) {
+                for (y0 in strips) {
+                    val y1 = minOf(height, y0 + stripRows)
+                    processStrip(pixels, width, height, y0, y1, tuning).copyInto(out, y0 * width)
+                }
+            }
+        }
+        out
     }
 
     /**
