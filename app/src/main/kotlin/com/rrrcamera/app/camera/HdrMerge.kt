@@ -130,6 +130,7 @@ object HdrMerge {
      */
     internal fun fusePixels(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
         val f = Fusion(framePixels, width, height)
+        f.lumaRows(0, height)
         f.baseRows(0, height)
         f.finishBase()
         f.detailRows(0, height)
@@ -139,10 +140,17 @@ object HdrMerge {
     /** [fusePixels] with both full-size passes spread over several cores — the same result. */
     internal suspend fun fusePixelsParallel(framePixels: List<IntArray>, width: Int, height: Int, threads: Int = IMAGE_THREADS): IntArray {
         val f = Fusion(framePixels, width, height)
+        var start = System.nanoTime()
+        forRowBands(height, BAND_ROWS, threads) { y0, y1 -> f.lumaRows(y0, y1) }
         // Bands are whole base blocks, so no two bands add into the same block.
         forRowBands(height, BASE_FACTOR * 32, threads) { y0, y1 -> f.baseRows(y0, y1) }
+        val base = (System.nanoTime() - start) / 1_000_000
+        start = System.nanoTime()
         f.finishBase()
+        val pyramid = (System.nanoTime() - start) / 1_000_000
+        start = System.nanoTime()
         forRowBands(height, BAND_ROWS, threads) { y0, y1 -> f.detailRows(y0, y1) }
+        Log.i(TAG, "fuse passes: base $base ms, pyramid $pyramid ms, detail ${(System.nanoTime() - start) / 1_000_000} ms")
         return f.out
     }
 
@@ -162,6 +170,19 @@ object HdrMerge {
         lateinit var fusedBase: FloatArray
         val out = IntArray(width * height)
 
+        // Each frame's luma as one byte per pixel (~12 MB per 12 MP frame):
+        // the contrast term reads 5 neighbours per pixel per frame, in both
+        // passes, and recomputing luma each time was most of the fuse time.
+        val lumas = List(n) { ByteArray(width * height) }
+
+        fun lumaRows(y0: Int, y1: Int) {
+            for (f in 0 until n) {
+                val pixels = framePixels[f]
+                val luma = lumas[f]
+                for (i in y0 * width until y1 * width) luma[i] = (luma(pixels[i]) * 255f + 0.5f).toInt().toByte()
+            }
+        }
+
         fun baseRows(y0: Int, y1: Int) {
             val weights = FloatArray(n)
             for (y in y0 until y1) {
@@ -169,7 +190,7 @@ object HdrMerge {
                 for (x in 0 until width) {
                     val b = by * bw + x / BASE_FACTOR
                     counts[b]++
-                    normalizedWeights(framePixels, width, height, x, y, weights)
+                    normalizedWeights(framePixels, lumas, width, height, x, y, weights)
                     for (f in 0 until n) {
                         val p = framePixels[f][y * width + x]
                         baseWeights[f][b] += weights[f]
@@ -201,23 +222,40 @@ object HdrMerge {
         fun detailRows(y0: Int, y1: Int) {
             val alphaSource = framePixels[n / 2] // normal exposure; photos are opaque anyway
             val weights = FloatArray(n)
-            val up = FloatArray(3)
-            val fusedUp = FloatArray(3)
+            // Where full-res column x samples the level-1 images: the same for
+            // every row and every frame, so worked out once per band.
+            val colX0 = IntArray(width)
+            val colX1 = IntArray(width)
+            val colTx = FloatArray(width)
+            for (x in 0 until width) {
+                val fx = ((x + 0.5f) * bw / width - 0.5f).coerceIn(0f, (bw - 1).toFloat())
+                colX0[x] = fx.toInt()
+                colX1[x] = minOf(colX0[x] + 1, bw - 1)
+                colTx[x] = fx - colX0[x]
+            }
             for (y in y0 until y1) {
+                val fy = ((y + 0.5f) * bh / height - 0.5f).coerceIn(0f, (bh - 1).toFloat())
+                val rowA = fy.toInt()
+                val rowB = minOf(rowA + 1, bh - 1)
+                val ty = fy - rowA
                 for (x in 0 until width) {
                     val i = y * width + x
-                    normalizedWeights(framePixels, width, height, x, y, weights)
-                    sampleUp(fusedBase, bw, bh, width, height, x, y, fusedUp)
-                    var r = fusedUp[0]
-                    var g = fusedUp[1]
-                    var bl = fusedUp[2]
+                    normalizedWeights(framePixels, lumas, width, height, x, y, weights)
+                    val a00 = (rowA * bw + colX0[x]) * 3
+                    val a01 = (rowA * bw + colX1[x]) * 3
+                    val a10 = (rowB * bw + colX0[x]) * 3
+                    val a11 = (rowB * bw + colX1[x]) * 3
+                    val tx = colTx[x]
+                    var r = lerp2(fusedBase, a00, a01, a10, a11, tx, ty)
+                    var g = lerp2(fusedBase, a00 + 1, a01 + 1, a10 + 1, a11 + 1, tx, ty)
+                    var bl = lerp2(fusedBase, a00 + 2, a01 + 2, a10 + 2, a11 + 2, tx, ty)
                     for (f in 0 until n) {
                         val p = framePixels[f][i]
-                        sampleUp(baseImages[f], bw, bh, width, height, x, y, up)
+                        val img = baseImages[f]
                         val w = weights[f]
-                        r += w * (((p ushr 16) and 0xFF) - up[0])
-                        g += w * (((p ushr 8) and 0xFF) - up[1])
-                        bl += w * ((p and 0xFF) - up[2])
+                        r += w * (((p ushr 16) and 0xFF) - lerp2(img, a00, a01, a10, a11, tx, ty))
+                        g += w * (((p ushr 8) and 0xFF) - lerp2(img, a00 + 1, a01 + 1, a10 + 1, a11 + 1, tx, ty))
+                        bl += w * ((p and 0xFF) - lerp2(img, a00 + 2, a01 + 2, a10 + 2, a11 + 2, tx, ty))
                     }
                     val a = (alphaSource[i] ushr 24) and 0xFF
                     out[i] = (a shl 24) or (r.roundToByte() shl 16) or (g.roundToByte() shl 8) or bl.roundToByte()
@@ -313,11 +351,6 @@ object HdrMerge {
         return out
     }
 
-    /** Full-resolution pixel (x, y) sampled from a level-1 image of size (bw, bh). */
-    private fun sampleUp(src: FloatArray, bw: Int, bh: Int, width: Int, height: Int, x: Int, y: Int, out: FloatArray) {
-        bilinear(src, bw, bh, (x + 0.5f) * bw / width - 0.5f, (y + 0.5f) * bh / height - 0.5f, out)
-    }
-
     private fun bilinear(src: FloatArray, w: Int, h: Int, fx: Float, fy: Float, out: FloatArray) {
         val cx = fx.coerceIn(0f, (w - 1).toFloat())
         val cy = fy.coerceIn(0f, (h - 1).toFloat())
@@ -334,11 +367,18 @@ object HdrMerge {
         }
     }
 
+    /** Bilinear blend of src[a00], src[a01] (along x by [tx]) and src[a10], src[a11], then along y by [ty]. */
+    private fun lerp2(src: FloatArray, a00: Int, a01: Int, a10: Int, a11: Int, tx: Float, ty: Float): Float {
+        val top = src[a00] * (1 - tx) + src[a01] * tx
+        val bottom = src[a10] * (1 - tx) + src[a11] * tx
+        return top * (1 - ty) + bottom * ty
+    }
+
     /** Fills [out] with every frame's weight at (x, y), normalized to sum to 1. */
-    private fun normalizedWeights(framePixels: List<IntArray>, width: Int, height: Int, x: Int, y: Int, out: FloatArray) {
+    private fun normalizedWeights(framePixels: List<IntArray>, lumas: List<ByteArray>, width: Int, height: Int, x: Int, y: Int, out: FloatArray) {
         var sum = 0f
         for (f in framePixels.indices) {
-            val w = weightAt(framePixels[f], width, height, x, y)
+            val w = weightAt(framePixels[f], lumas[f], width, height, x, y)
             out[f] = w
             sum += w
         }
@@ -346,20 +386,20 @@ object HdrMerge {
     }
 
     /** Contrast × saturation × well-exposedness at one pixel (unnormalized, always > 0). */
-    private fun weightAt(pixels: IntArray, width: Int, height: Int, x: Int, y: Int): Float {
+    private fun weightAt(pixels: IntArray, luma: ByteArray, width: Int, height: Int, x: Int, y: Int): Float {
         val i = y * width + x
         val p = pixels[i]
         val r = (p ushr 16) and 0xFF
         val g = (p ushr 8) and 0xFF
         val b = p and 0xFF
 
-        // Local contrast: a 4-neighbour Laplacian on luma (edges clamped to the centre pixel).
-        val center = luma(p)
-        val up = if (y > 0) luma(pixels[i - width]) else center
-        val down = if (y < height - 1) luma(pixels[i + width]) else center
-        val left = if (x > 0) luma(pixels[i - 1]) else center
-        val right = if (x < width - 1) luma(pixels[i + 1]) else center
-        val contrast = abs(4f * center - up - down - left - right)
+        // Local contrast: a 4-neighbour Laplacian on luma (edges clamped to the centre pixel), in 0..255.
+        val center = luma[i].toInt() and 0xFF
+        val up = if (y > 0) luma[i - width].toInt() and 0xFF else center
+        val down = if (y < height - 1) luma[i + width].toInt() and 0xFF else center
+        val left = if (x > 0) luma[i - 1].toInt() and 0xFF else center
+        val right = if (x < width - 1) luma[i + 1].toInt() and 0xFF else center
+        val contrast = abs(4 * center - up - down - left - right) / 255f
 
         // Saturation: standard deviation of R/G/B — gray scores 0, vivid scores higher.
         val rf = r / 255f

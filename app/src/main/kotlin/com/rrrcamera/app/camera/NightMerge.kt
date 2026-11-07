@@ -63,7 +63,7 @@ object NightMerge {
         require(framePixels.all { it.size == width * height }) { "All night-merge frames must share the same dimensions" }
 
         var start = System.nanoTime()
-        val aligned = alignFrames(framePixels, width, height)
+        val aligned = alignFramesParallel(framePixels, width, height)
         Log.i(TAG, "align ${framePixels.size} frames: ${(System.nanoTime() - start) / 1_000_000} ms")
         start = System.nanoTime()
         val merged = aligned[0]
@@ -93,26 +93,30 @@ object NightMerge {
      * frame's translation offset (edge-clamped). Returns [framePixels].
      */
     internal fun alignFrames(framePixels: List<IntArray>, width: Int, height: Int): List<IntArray> {
-        if (width < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1) ||
-            height < ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1)
-        ) {
-            // Frame too small for a meaningful proxy search window (e.g. a
-            // test image) — skip alignment rather than search a
-            // degenerate/empty region.
-            return framePixels
-        }
-
+        if (!canAlign(width, height)) return framePixels
         val referenceProxy = downsampleLuma(framePixels[0], width, height, ALIGN_DOWNSAMPLE)
-        val proxyWidth = width / ALIGN_DOWNSAMPLE
-        val proxyHeight = height / ALIGN_DOWNSAMPLE
-
-        for (index in 1 until framePixels.size) {
-            val pixels = framePixels[index]
-            val proxy = downsampleLuma(pixels, width, height, ALIGN_DOWNSAMPLE)
-            val (dx, dy) = bestShift(referenceProxy, proxy, proxyWidth, proxyHeight)
-            shiftPixelsInPlace(pixels, width, height, dx * ALIGN_DOWNSAMPLE, dy * ALIGN_DOWNSAMPLE)
-        }
+        for (index in 1 until framePixels.size) alignOne(referenceProxy, framePixels[index], width, height)
         return framePixels
+    }
+
+    /** [alignFrames] with the frames aligned at the same time — each touches only its own array. */
+    internal suspend fun alignFramesParallel(framePixels: List<IntArray>, width: Int, height: Int, threads: Int = IMAGE_THREADS): List<IntArray> {
+        if (!canAlign(width, height)) return framePixels
+        val referenceProxy = downsampleLuma(framePixels[0], width, height, ALIGN_DOWNSAMPLE)
+        // One "row" per frame after the reference.
+        forRowBands(framePixels.size - 1, bandRows = 1, threads) { i, _ -> alignOne(referenceProxy, framePixels[i + 1], width, height) }
+        return framePixels
+    }
+
+    // A frame too small for a meaningful proxy search window (e.g. a test
+    // image) skips alignment rather than search a degenerate/empty region.
+    private fun canAlign(width: Int, height: Int) =
+        width >= ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1) && height >= ALIGN_DOWNSAMPLE * (ALIGN_SEARCH_RADIUS * 2 + 1)
+
+    private fun alignOne(referenceProxy: FloatArray, pixels: IntArray, width: Int, height: Int) {
+        val proxy = downsampleLuma(pixels, width, height, ALIGN_DOWNSAMPLE)
+        val (dx, dy) = bestShift(referenceProxy, proxy, width / ALIGN_DOWNSAMPLE, height / ALIGN_DOWNSAMPLE)
+        shiftPixelsInPlace(pixels, width, height, dx * ALIGN_DOWNSAMPLE, dy * ALIGN_DOWNSAMPLE)
     }
 
     private fun downsampleLuma(pixels: IntArray, width: Int, height: Int, factor: Int): FloatArray {

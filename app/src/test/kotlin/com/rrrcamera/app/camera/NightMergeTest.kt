@@ -142,6 +142,18 @@ class NightMergeTest {
     }
 
     @Test
+    fun `aligning frames in parallel gives the one-at-a-time result`() = kotlinx.coroutines.runBlocking {
+        val width = 160
+        val height = 160
+        val random = kotlin.random.Random(9)
+        val base = IntArray(width * height) { argb(random.nextInt(256), random.nextInt(256), random.nextInt(256)) }
+        fun shifted(by: Int) = IntArray(width * height) { i -> base[(i / width) * width + (i % width - by).coerceIn(0, width - 1)] }
+        val sequential = NightMerge.alignFrames(listOf(base.copyOf(), shifted(8), shifted(16), shifted(24)), width, height)
+        val parallel = NightMerge.alignFramesParallel(listOf(base.copyOf(), shifted(8), shifted(16), shifted(24)), width, height, threads = 3)
+        sequential.zip(parallel).forEach { (a, b) -> assertArrayEquals(a, b) }
+    }
+
+    @Test
     fun `a median merge split into row bands equals the whole-frame merge`() {
         val width = 13
         val height = 50

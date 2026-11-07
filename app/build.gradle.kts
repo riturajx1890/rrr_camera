@@ -29,6 +29,15 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Release code speed for measuring on a phone (debuggable builds run
+        // with fewer optimizations): debug-signed, installed next to the
+        // debug app as com.rrrcamera.app.profile. Not for publishing.
+        create("profile") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".profile"
+            matchingFallbacks += listOf("release")
+        }
     }
     // Android stubs return defaults instead of throwing, so JVM tests can pass
     // a SurfaceTexture through FakeCameraDevice without touching it.
