@@ -3,9 +3,6 @@ package com.rrrcamera.app.camera
 import android.graphics.Bitmap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Rows per strip. With a margin of [CleanTuning.margin] rows each side, a
@@ -14,7 +11,7 @@ import kotlinx.coroutines.withContext
 private const val STRIP_ROWS = 256
 
 // Cores for the clean-up: leaves the rest for the preview, the UI and the camera thread.
-private const val MAX_THREADS = 4
+private const val MAX_THREADS = IMAGE_THREADS
 
 /**
  * - Luma: self-guided filter (He, Sun & Tang, "Guided Image Filtering", 2010)
@@ -82,21 +79,12 @@ object CleanPhoto {
         stripRows: Int = STRIP_ROWS,
         tuning: CleanTuning = CleanTuning(),
         threads: Int = MAX_THREADS
-    ): IntArray = coroutineScope {
+    ): IntArray {
         val out = IntArray(pixels.size)
-        val strips = Channel<Int>(Channel.UNLIMITED)
-        (0 until height step stripRows).forEach { strips.trySend(it) }
-        strips.close()
-        val workers = threads.coerceIn(1, Runtime.getRuntime().availableProcessors())
-        repeat(workers) {
-            launch(Dispatchers.Default) {
-                for (y0 in strips) {
-                    val y1 = minOf(height, y0 + stripRows)
-                    processStrip(pixels, width, height, y0, y1, tuning).copyInto(out, y0 * width)
-                }
-            }
+        forRowBands(height, stripRows, threads) { y0, y1 ->
+            processStrip(pixels, width, height, y0, y1, tuning).copyInto(out, y0 * width)
         }
-        out
+        return out
     }
 
     /**

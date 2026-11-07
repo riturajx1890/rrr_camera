@@ -62,7 +62,7 @@ internal suspend fun GalleryRepository.saveProcessed(displayName: String, photo:
     } finally {
         photo.recycle()
     }
-    Log.d(TAG, "encode + write: ${(System.nanoTime() - start) / 1_000_000} ms")
+    Log.i(TAG, "encode + write: ${(System.nanoTime() - start) / 1_000_000} ms")
     return publishOrDiscard(pending)
 }
 
@@ -118,7 +118,7 @@ internal suspend fun GalleryRepository.discard(uri: Uri) {
 internal suspend fun <T> stageOrNull(name: String, block: suspend () -> T): T? =
     try {
         val start = System.nanoTime()
-        block().also { Log.d(TAG, "$name: ${(System.nanoTime() - start) / 1_000_000} ms") }
+        block().also { Log.i(TAG, "$name: ${(System.nanoTime() - start) / 1_000_000} ms") }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {

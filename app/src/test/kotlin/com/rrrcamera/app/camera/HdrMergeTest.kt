@@ -1,5 +1,7 @@
 package com.rrrcamera.app.camera
 
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -114,6 +116,17 @@ class HdrMergeTest {
 
 
     /** A varied gradient pattern (never flat) so contrast/saturation weights are never degenerate. */
+    @Test
+    fun `fusing on several cores gives exactly the one-core result`() = runBlocking {
+        // Not a multiple of the band sizes, so the last bands are partial.
+        val width = 37
+        val height = 301
+        val frames = listOf(testPattern(width, height, seed = 3, brightnessShift = -60), testPattern(width, height, seed = 3), testPattern(width, height, seed = 3, brightnessShift = 60))
+        val oneCore = HdrMerge.fusePixels(frames, width, height)
+        val parallel = HdrMerge.fusePixelsParallel(frames, width, height, threads = 4)
+        assertArrayEquals(oneCore, parallel)
+    }
+
     private fun testPattern(width: Int, height: Int, seed: Int, brightnessShift: Int = 0): IntArray =
         IntArray(width * height) { i ->
             val x = i % width

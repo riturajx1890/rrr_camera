@@ -1,5 +1,6 @@
 package com.rrrcamera.app.camera
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -138,6 +139,20 @@ class NightMergeTest {
         val x = i % width
         val y = i / width
         argb(x * 255 / width, y * 255 / height, ((x + y) * 255) / (width + height))
+    }
+
+    @Test
+    fun `a median merge split into row bands equals the whole-frame merge`() {
+        val width = 13
+        val height = 50
+        val random = java.util.Random(7)
+        val frames = List(5) { IntArray(width * height) { random.nextInt() or (0xFF shl 24) } }
+        val whole = NightMerge.medianMerge(frames, width, height)
+        val banded = IntArray(width * height)
+        listOf(0 until 17, 17 until 18, 18 until 50).forEach { rows ->
+            NightMerge.medianMerge(frames, width, height, out = banded, rows = rows)
+        }
+        assertArrayEquals(whole, banded)
     }
 
     private fun argb(r: Int, g: Int, b: Int): Int = argb(255, r, g, b)

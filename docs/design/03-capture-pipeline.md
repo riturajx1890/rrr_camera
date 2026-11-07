@@ -27,8 +27,9 @@ Rev 2 changes, from the design review (finding numbers as in doc 01 §8):
 
 **Functional**
 - Modes: Photo (+ optional LUT filter, + super-res when the zoom is a pure digital crop),
-  HDR ON/AUTO (3-frame bracket + exposure fusion), Night (N-frame align + median + optional
-  MIRNet denoise), Portrait (segmentation + MiDaS depth → graduated bokeh, skin protection),
+  HDR ON/AUTO (3-frame bracket + exposure fusion), Night (N-frame align + median + the
+  full-resolution CleanPhoto clean-up; MIRNet was removed 2026-11-08 — it ran on a 400×400 copy
+  that was upscaled back, which blurred and blew out every rrr Night photo), Portrait (segmentation + MiDaS depth → graduated bokeh, skin protection),
   Video (H.265 + AAC).
 - Timer, AE/AF lock and manual focus carried into the still request.
 - Scene suggestion after a shot (Night / Portrait).

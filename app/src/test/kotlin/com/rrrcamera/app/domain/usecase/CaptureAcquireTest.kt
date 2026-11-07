@@ -53,14 +53,14 @@ class CaptureAcquireTest {
 
     @Test
     fun `Night takes one burst, capped per tier, and saves nothing`() = runTest {
-        val night = CaptureNightUseCase(repository(), gallery, nightDenoiser = null, maxFrames = 4)
+        val night = CaptureNightUseCase(repository(), gallery, maxFrames = 4)
         night.acquire(frameCount = 12)
         assertEquals(listOf("burst(4)"), camera.calls.filterNot { it.startsWith("location") })
     }
 
     @Test
     fun `Night uses the phone maker's extension when the camera has one`() = runTest {
-        val night = CaptureNightUseCase(repository(listOf("NIGHT")), gallery, nightDenoiser = null, maxFrames = 12)
+        val night = CaptureNightUseCase(repository(listOf("NIGHT")), gallery, maxFrames = 12)
         night.acquire(frameCount = 6)
         assertEquals(listOf("extension(4)"), camera.calls)
     }
@@ -68,7 +68,7 @@ class CaptureAcquireTest {
     @Test
     fun `a failed Night extension falls back to rrr's burst`() = runTest {
         camera.extensionFails = true
-        val night = CaptureNightUseCase(repository(listOf("NIGHT")), gallery, nightDenoiser = null, maxFrames = 12)
+        val night = CaptureNightUseCase(repository(listOf("NIGHT")), gallery, maxFrames = 12)
         night.acquire(frameCount = 6)
         assertEquals(listOf("extension(4)", "burst(6)"), camera.calls.filterNot { it.startsWith("location") })
     }
@@ -76,7 +76,7 @@ class CaptureAcquireTest {
     @Test
     fun `a burst that lost frames still gives the shot what arrived`() = runTest {
         camera.burstFailures = setOf(1, 4)
-        val night = CaptureNightUseCase(repository(), gallery, nightDenoiser = null, maxFrames = 12)
+        val night = CaptureNightUseCase(repository(), gallery, maxFrames = 12)
         night.acquire(frameCount = 6) // no throw: 4 frames are enough to merge
         assertTrue("burst(6)" in camera.calls)
     }

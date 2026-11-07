@@ -1,6 +1,7 @@
 package com.rrrcamera.app.camera
 
 import android.graphics.Bitmap
+import android.util.Log
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,6 +11,8 @@ import kotlinx.coroutines.withContext
 // (2*radius+1)^2 candidate shifts, each scanning the whole (downsampled)
 // frame, so this stays cheap enough for a "run well on budget devices"
 // app rather than technically more accurate but slow.
+private const val TAG = "NightMerge"
+private const val MEDIAN_BAND_ROWS = 128
 private const val ALIGN_SEARCH_RADIUS = 8
 private const val ALIGN_DOWNSAMPLE = 8
 
@@ -59,7 +62,14 @@ object NightMerge {
         require(framePixels.size >= 2) { "Night merge needs at least 2 frames, got ${framePixels.size}" }
         require(framePixels.all { it.size == width * height }) { "All night-merge frames must share the same dimensions" }
 
-        val merged = mergePixels(framePixels, width, height)
+        var start = System.nanoTime()
+        val aligned = alignFrames(framePixels, width, height)
+        Log.i(TAG, "align ${framePixels.size} frames: ${(System.nanoTime() - start) / 1_000_000} ms")
+        start = System.nanoTime()
+        val merged = aligned[0]
+        // Each pixel only reads its own position in every frame, so bands are independent.
+        forRowBands(height, MEDIAN_BAND_ROWS) { y0, y1 -> medianMerge(aligned, width, height, out = merged, rows = y0 until y1) }
+        Log.i(TAG, "median: ${(System.nanoTime() - start) / 1_000_000} ms")
         framePixels.clear()
 
         createArgbBitmap(merged, width, height, space)
@@ -178,13 +188,14 @@ object NightMerge {
         framePixels: List<IntArray>,
         width: Int,
         height: Int,
-        out: IntArray = IntArray(width * height)
+        out: IntArray = IntArray(width * height),
+        rows: IntRange = 0 until height
     ): IntArray {
         val frameCount = framePixels.size
         val rBuf = IntArray(frameCount)
         val gBuf = IntArray(frameCount)
         val bBuf = IntArray(frameCount)
-        for (i in out.indices) {
+        for (i in rows.first * width until (rows.last + 1) * width) {
             for (f in 0 until frameCount) {
                 val p = framePixels[f][i]
                 rBuf[f] = (p ushr 16) and 0xFF

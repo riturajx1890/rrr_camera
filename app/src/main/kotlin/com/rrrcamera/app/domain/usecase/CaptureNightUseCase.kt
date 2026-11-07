@@ -7,7 +7,7 @@ import com.rrrcamera.app.camera.nightFramesThatFit
 import com.rrrcamera.app.camera.pixelSpace
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
-import com.rrrcamera.app.ml.NightDenoiser
+import com.rrrcamera.app.camera.CleanPhoto
 import com.rrrcamera.app.profiles.BaseFilter
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -21,8 +21,8 @@ private const val EXTENSION_NIGHT = 4
  * Night: the phone maker's own Night engine when the camera offers one
  * (image-quality plan U-Ext), otherwise rrr's merge — [frameCount] frames at
  * the SAME exposure in one burst (unlike HDR's brackets), aligned and
- * median-merged (NightMerge) to cut noise, then optionally cleaned by
- * [nightDenoiser] (MIRNet; null on LOW tier, which keeps the classical merge).
+ * median-merged (NightMerge) to cut noise, then cleaned up like a plain
+ * photo (CleanPhoto).
  *
  * [maxFrames] caps the burst per tier (LOW: 4): the merge holds one pixel
  * array per frame. The frames stay in memory as JPEG bytes and are decoded
@@ -33,7 +33,6 @@ private const val EXTENSION_NIGHT = 4
 class CaptureNightUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository,
-    private val nightDenoiser: NightDenoiser?,
     private val maxFrames: Int
 ) {
     suspend fun acquire(frameCount: Int, filter: BaseFilter? = null): PendingShot {
@@ -65,10 +64,15 @@ class CaptureNightUseCase(
             // was a real cause on-device), the reference frame is saved — better
             // than losing the shot. A single frame can't be merged.
             val merged = if (frames.size < 2) null else stageOrNull("night merge") { merge(frames) }
+            // The merge cut the noise; the same full-resolution clean-up as a
+            // plain photo finishes it (denoise, mid-tone lift, sharpening).
+            // MIRNet used to run here, but on a 400×400 copy whose output was
+            // stretched back to full size: blurry, blown-out photos (vivo,
+            // 2026-11-08).
             val processed: Bitmap? = merged?.let { m ->
-                val denoised = nightDenoiser?.let { denoiser -> stageOrNull("night denoise") { denoiser.denoise(m) } }
-                if (denoised != null && denoised !== m) m.recycle()
-                denoised ?: m
+                val cleaned = stageOrNull("clean") { CleanPhoto.apply(m) }
+                if (cleaned != null && cleaned !== m) m.recycle()
+                cleaned ?: m
             }
             val photo = if (processed != null) {
                 galleryRepository.saveProcessed(displayName, applyLook(processed, filter), exifSource = reference, jpegQuality = quality)

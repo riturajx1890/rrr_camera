@@ -27,6 +27,8 @@ private const val WEIGHT_EPSILON = 1e-4f
 // pyramid built from a BASE_FACTOR-downsampled copy, which is small enough to
 // keep in memory for every frame (1/16 of the pixels).
 private const val BASE_FACTOR = 4
+// Rows per band for the full-resolution detail pass.
+private const val BAND_ROWS = 128
 
 // The pyramid stops when a level would be smaller than this on either side.
 private const val MIN_LEVEL_SIDE = 2
@@ -92,12 +94,16 @@ object HdrMerge {
             frame.readArgb().also { frame.recycle() }
         }
 
+        var start = System.nanoTime()
         if (!alignToMiddle(framePixels, width, height)) {
             Log.i(TAG, "brackets don't line up (motion between shots) — keeping the normal frame")
             return@withContext null
         }
-
-        createArgbBitmap(fusePixels(framePixels, width, height), width, height, space)
+        Log.i(TAG, "align: ${(System.nanoTime() - start) / 1_000_000} ms")
+        start = System.nanoTime()
+        val fused = fusePixelsParallel(framePixels, width, height)
+        Log.i(TAG, "fuse: ${(System.nanoTime() - start) / 1_000_000} ms")
+        createArgbBitmap(fused, width, height, space)
     }
 
     /**
@@ -123,72 +129,101 @@ object HdrMerge {
      * identical dimensions in, one blended frame out.
      */
     internal fun fusePixels(framePixels: List<IntArray>, width: Int, height: Int): IntArray {
-        val n = framePixels.size
-        val weights = FloatArray(n)
+        val f = Fusion(framePixels, width, height)
+        f.baseRows(0, height)
+        f.finishBase()
+        f.detailRows(0, height)
+        return f.out
+    }
 
-        // Pass 1: the BASE_FACTOR-downsampled copy of every frame and of its
-        // normalized weight map (level 1 of the pyramid).
+    /** [fusePixels] with both full-size passes spread over several cores — the same result. */
+    internal suspend fun fusePixelsParallel(framePixels: List<IntArray>, width: Int, height: Int, threads: Int = IMAGE_THREADS): IntArray {
+        val f = Fusion(framePixels, width, height)
+        // Bands are whole base blocks, so no two bands add into the same block.
+        forRowBands(height, BASE_FACTOR * 32, threads) { y0, y1 -> f.baseRows(y0, y1) }
+        f.finishBase()
+        forRowBands(height, BAND_ROWS, threads) { y0, y1 -> f.detailRows(y0, y1) }
+        return f.out
+    }
+
+    /**
+     * One fusion's buffers and its two full-size passes, each over any range
+     * of rows: pass 1 builds the BASE_FACTOR-downsampled copy of every frame
+     * and of its normalized weight map (level 1 of the pyramid); the coarse
+     * bands are blended through a pyramid; pass 2 adds the finest band.
+     */
+    private class Fusion(val framePixels: List<IntArray>, val width: Int, val height: Int) {
+        val n = framePixels.size
         val bw = (width + BASE_FACTOR - 1) / BASE_FACTOR
         val bh = (height + BASE_FACTOR - 1) / BASE_FACTOR
         val baseImages = List(n) { FloatArray(bw * bh * 3) }
         val baseWeights = List(n) { FloatArray(bw * bh) }
         val counts = IntArray(bw * bh)
-        for (y in 0 until height) {
-            val by = y / BASE_FACTOR
-            for (x in 0 until width) {
-                val b = by * bw + x / BASE_FACTOR
-                counts[b]++
-                normalizedWeights(framePixels, width, height, x, y, weights)
-                for (f in 0 until n) {
-                    val p = framePixels[f][y * width + x]
-                    baseWeights[f][b] += weights[f]
-                    baseImages[f][b * 3] += ((p ushr 16) and 0xFF).toFloat()
-                    baseImages[f][b * 3 + 1] += ((p ushr 8) and 0xFF).toFloat()
-                    baseImages[f][b * 3 + 2] += (p and 0xFF).toFloat()
-                }
-            }
-        }
-        for (f in 0 until n) {
-            for (b in 0 until bw * bh) {
-                val c = counts[b].toFloat()
-                baseWeights[f][b] /= c
-                baseImages[f][b * 3] /= c
-                baseImages[f][b * 3 + 1] /= c
-                baseImages[f][b * 3 + 2] /= c
-            }
-        }
-
-        // Coarse bands: blend the level-1 copies through a pyramid.
-        val fusedBase = fusePyramid(baseImages, baseWeights, bw, bh)
-
-        // Pass 2: finest band, pixel by pixel. Each frame's detail is what its
-        // level-1 copy doesn't hold; blended with the sharp full-res weights,
-        // then added to the fused coarse bands.
-        val alphaSource = framePixels[n / 2] // normal exposure; photos are opaque anyway
+        lateinit var fusedBase: FloatArray
         val out = IntArray(width * height)
-        val up = FloatArray(3)
-        val fusedUp = FloatArray(3)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                val i = y * width + x
-                normalizedWeights(framePixels, width, height, x, y, weights)
-                sampleUp(fusedBase, bw, bh, width, height, x, y, fusedUp)
-                var r = fusedUp[0]
-                var g = fusedUp[1]
-                var bl = fusedUp[2]
-                for (f in 0 until n) {
-                    val p = framePixels[f][i]
-                    sampleUp(baseImages[f], bw, bh, width, height, x, y, up)
-                    val w = weights[f]
-                    r += w * (((p ushr 16) and 0xFF) - up[0])
-                    g += w * (((p ushr 8) and 0xFF) - up[1])
-                    bl += w * ((p and 0xFF) - up[2])
+
+        fun baseRows(y0: Int, y1: Int) {
+            val weights = FloatArray(n)
+            for (y in y0 until y1) {
+                val by = y / BASE_FACTOR
+                for (x in 0 until width) {
+                    val b = by * bw + x / BASE_FACTOR
+                    counts[b]++
+                    normalizedWeights(framePixels, width, height, x, y, weights)
+                    for (f in 0 until n) {
+                        val p = framePixels[f][y * width + x]
+                        baseWeights[f][b] += weights[f]
+                        baseImages[f][b * 3] += ((p ushr 16) and 0xFF).toFloat()
+                        baseImages[f][b * 3 + 1] += ((p ushr 8) and 0xFF).toFloat()
+                        baseImages[f][b * 3 + 2] += (p and 0xFF).toFloat()
+                    }
                 }
-                val a = (alphaSource[i] ushr 24) and 0xFF
-                out[i] = (a shl 24) or (r.roundToByte() shl 16) or (g.roundToByte() shl 8) or bl.roundToByte()
             }
         }
-        return out
+
+        /** Averages the blocks, then blends the level-1 copies through a pyramid (coarse bands). */
+        fun finishBase() {
+            for (f in 0 until n) {
+                for (b in 0 until bw * bh) {
+                    val c = counts[b].toFloat()
+                    baseWeights[f][b] /= c
+                    baseImages[f][b * 3] /= c
+                    baseImages[f][b * 3 + 1] /= c
+                    baseImages[f][b * 3 + 2] /= c
+                }
+            }
+            fusedBase = fusePyramid(baseImages, baseWeights, bw, bh)
+        }
+
+        // Finest band, pixel by pixel. Each frame's detail is what its level-1
+        // copy doesn't hold; blended with the sharp full-res weights, then
+        // added to the fused coarse bands.
+        fun detailRows(y0: Int, y1: Int) {
+            val alphaSource = framePixels[n / 2] // normal exposure; photos are opaque anyway
+            val weights = FloatArray(n)
+            val up = FloatArray(3)
+            val fusedUp = FloatArray(3)
+            for (y in y0 until y1) {
+                for (x in 0 until width) {
+                    val i = y * width + x
+                    normalizedWeights(framePixels, width, height, x, y, weights)
+                    sampleUp(fusedBase, bw, bh, width, height, x, y, fusedUp)
+                    var r = fusedUp[0]
+                    var g = fusedUp[1]
+                    var bl = fusedUp[2]
+                    for (f in 0 until n) {
+                        val p = framePixels[f][i]
+                        sampleUp(baseImages[f], bw, bh, width, height, x, y, up)
+                        val w = weights[f]
+                        r += w * (((p ushr 16) and 0xFF) - up[0])
+                        g += w * (((p ushr 8) and 0xFF) - up[1])
+                        bl += w * ((p and 0xFF) - up[2])
+                    }
+                    val a = (alphaSource[i] ushr 24) and 0xFF
+                    out[i] = (a shl 24) or (r.roundToByte() shl 16) or (g.roundToByte() shl 8) or bl.roundToByte()
+                }
+            }
+        }
     }
 
     /**

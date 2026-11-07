@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                         capturePhotoUseCase,
                         captureHdrUseCase,
                         CapturePortraitUseCase(cameraRepository, galleryRepository, segmentationEngine, depthEstimator),
-                        CaptureNightUseCase(cameraRepository, galleryRepository, nightDenoiser, maxNightFrames),
+                        CaptureNightUseCase(cameraRepository, galleryRepository, maxNightFrames),
                         CaptureAutoHdrUseCase(capturePhotoUseCase, captureHdrUseCase),
                         DetectSceneUseCase(galleryRepository, segmentationEngine, sceneClassifier),
                         SwitchLensUseCase(cameraRepository),

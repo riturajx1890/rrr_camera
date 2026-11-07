@@ -15,7 +15,6 @@ import com.rrrcamera.app.data.repository.CameraRepositoryImpl
 import com.rrrcamera.app.data.repository.GalleryRepositoryImpl
 import com.rrrcamera.app.data.repository.SettingsRepositoryImpl
 import com.rrrcamera.app.ml.DepthEstimator
-import com.rrrcamera.app.ml.NightDenoiser
 import com.rrrcamera.app.ml.SceneClassifier
 import com.rrrcamera.app.ml.SegmentationEngine
 import com.rrrcamera.app.ml.SuperResEngine
@@ -97,19 +96,8 @@ class AppContainer(context: Context) {
     val depthEstimator by lazyDepth
     val sceneClassifier by lazyScene
 
-    // Only one MIRNet precision variant exists (see NightDenoiser), so
-    // tier-gating means skipping the learned pass on LOW-tier devices —
-    // CaptureNightUseCase still produces the classical merge when null.
-    private val lazyDenoiser = lazy {
-        when (deviceTier) {
-            DeviceTier.LOW -> null
-            DeviceTier.MID, DeviceTier.HIGH -> NightDenoiser(appContext, mlThreads)
-        }
-    }
-    val nightDenoiser by lazyDenoiser
-
-    // Same tier-gating as nightDenoiser — CapturePhotoUseCase falls back to
-    // the plain digital zoom result when null.
+    // Tier-gated: skipped on LOW tier, where CapturePhotoUseCase keeps the
+    // plain digital zoom result.
     private val lazySuperRes = lazy {
         when (deviceTier) {
             DeviceTier.LOW -> null
@@ -135,7 +123,6 @@ class AppContainer(context: Context) {
             if (lazySegmentation.isInitialized()) add { segmentationEngine.close() }
             if (lazyDepth.isInitialized()) add { depthEstimator.close() }
             if (lazyScene.isInitialized()) add { sceneClassifier.close() }
-            if (lazyDenoiser.isInitialized()) nightDenoiser?.let { engine -> add { engine.close() } }
             if (lazySuperRes.isInitialized()) superResEngine?.let { engine -> add { engine.close() } }
         }
         if (closers.isEmpty()) return

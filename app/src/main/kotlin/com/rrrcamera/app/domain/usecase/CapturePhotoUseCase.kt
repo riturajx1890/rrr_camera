@@ -16,8 +16,7 @@ import com.rrrcamera.app.profiles.BaseFilter
  * A plain photo: one frame, then clean-up → [superResEngine]? → the chosen
  * look, and one save with the camera's EXIF.
  *
- * [superResEngine] is nullable and tier-gated the same way NightDenoiser is
- * (see AppContainer). It only runs when the shot is a digital crop of at
+ * [superResEngine] is null on LOW tier (see AppContainer). It only runs when the shot is a digital crop of at
  * least SUPER_RES_MIN_DIGITAL_ZOOM of the lens that's open: SuperResEngine
  * always outputs 1600x1200, so below that the crop already has more real
  * pixels and upscaling could only lower the resolution (design doc 03 §3.3).
