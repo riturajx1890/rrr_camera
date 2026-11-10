@@ -1,0 +1,77 @@
+# Plan — Skin, faces and zoom
+
+Status: proposal, 2026-11-08. Owner asked: "use ready-made ML that helps zoom, skin tone etc." (not our own
+trained model). Tracked like the other plans: phases with exit gates, numbered steps, sign-off lines.
+
+---
+
+## Step 1 — 5W + H
+
+| | |
+|---|---|
+| **What** | Faces exposed well, natural skin colour for every skin tone, skin that is clean but not plastic, and zoomed photos with real detail |
+| **Why** | These are where stock cameras (vivo, Samsung, Pixel) visibly beat rrr today. rrr has no face awareness at all, and its zoom upscaler throws most of the photo's detail away (below) |
+| **Where** | Camera2 face detection and metering (`CameraEngine`), a skin/face model (`ml/`), `CleanPhoto` (skin-aware tuning), `CapturePhotoUseCase` / Portrait, a new multi-frame zoom path |
+| **When** | After Phase 5 of the design-review plan, or before it if the owner prefers |
+| **Who** | Owner takes the reference photos (people, zoom) with the vivo stock camera and rrr; signs off by eye |
+| **How (done)** | Side-by-side with the vivo stock camera on the same scenes: faces not darker, skin hue within a small ΔE of stock, no visible plastic skin, zoom detail (edge/text measures) at or above stock at 2x / 6x / 10x |
+
+## Step 2 — Evidence (read-only)
+
+- **No face awareness.** Nothing reads `STATISTICS_FACE_DETECT_MODE`; AE/AF regions come only from taps. Backlit faces are metered with the whole frame.
+- **Skin code is Portrait-only.** `SkinToneCorrection` only stops the background blur from bleeding onto skin; its own doc says it never adjusts tone. Photo, HDR and Night treat skin like any other texture (same denoise, same sharpening).
+- **Zoom upscaler loses detail.** `SuperResEngine` downscales the *whole photo* to 400×300, upscales ×4 to 1600×1200, and that is saved (its class doc says so). It runs from 2.5x digital zoom. Same failure class as MIRNet in Night, removed 2026-11-08 after it blurred every rrr Night photo.
+- **Already available:** the burst + per-frame matching protocol (Phase 4.2), frame alignment (`NightMerge`), selfie segmentation (`selfie_segmenter.tflite`), MiDaS depth, LiteRT.
+
+## Step 3 — Plan
+
+### Phase S0 — Baseline (owner + Claude)
+- [ ] S0.1 Owner takes the same scenes with stock and rrr: a person indoors (warm light), outdoors (shade), backlit by a window; zoom 2x, 6x, 10x on text/detail. Two people with different skin tones if possible.
+- [ ] S0.2 Measure: face brightness, skin hue/chroma (mean Lab over the face), skin noise, text edge strength at each zoom. Write the numbers here.
+
+**Gate:** numbers recorded; the gaps to close are clear.
+
+### Phase S1 — Find faces (free, no model)
+- [ ] S1.1 Turn on Camera2 face detection (`STATISTICS_FACE_DETECT_MODE`, SIMPLE or FULL where offered). Every phone that supports it reports face rectangles in each preview result, with no model and no cost.
+- [ ] S1.2 Face metering: when a face is found and the user hasn't tapped, set AE/AF regions on the largest face. Backlit faces come out exposed.
+- [ ] S1.3 Pass the face rectangles of the still into processing (for S2/S3). Fallback where the HAL has no face detection: a small face detector model on the still (MediaPipe Face Detector, ~1 MB).
+
+**Gate:** backlit face is visibly better exposed than today on the vivo; no change on scenes without faces.
+
+### Phase S2 — Skin mask (ready-made model)
+- [ ] S2.1 MediaPipe **selfie multiclass** segmenter (256×256; classes: face skin, body skin, hair, clothes, background — Apache 2.0). Runs on the decoded still at low resolution; the mask is upsampled with edges guided by the photo.
+- [ ] S2.2 Only when S1 found a face (no cost on other shots).
+
+**Gate:** mask covers face and arm skin, not hair, lips or background, on the S0 photos.
+
+### Phase S3 — Skin rendering
+- [ ] S3.1 Skin-aware clean-up: inside the skin mask, a little more luma denoise and no sharpening of fine texture (no "crunchy" skin); pores kept above the threshold so it isn't plastic. Everywhere else unchanged.
+- [ ] S3.2 Skin colour: compare the skin's average hue with the natural skin range. Only when the whole photo has a colour cast (e.g. tungsten) is white balance nudged, using skin as the reference. Never lighten or change a person's skin tone itself.
+- [ ] S3.3 Face exposure in processing: a soft local lift on an under-exposed face (backlight), limited so it never looks like a spotlight.
+
+**Gate:** by eye and by the S0 numbers, against stock: skin hue within ΔE ≈ 5 of stock or closer to neutral, no plastic look, faces not darker than stock.
+
+### Phase Z1 — Zoom with real detail
+- [x] Z1.1 Stop ESRGAN on the 400×300 proxy (gate it off; keep the plain crop + CleanPhoto). Done 2026-11-10: `SUPER_RES_ENABLED = false` in `AppContainer`; model kept for Z1.3.
+- [ ] Z1.2 **Multi-frame zoom** (the classical method behind Pixel's Super Res Zoom): at digital zoom, take a short burst (4–8 frames); hand shake shifts each frame by fractions of a pixel; align with sub-pixel accuracy and merge onto a finer grid. Real detail, no invented texture. Uses the existing burst protocol and alignment.
+- [ ] Z1.3 Then a light ML sharpen only if Z1.2 still trails stock, tiled at native resolution (doc 03 §3.3 gate), never on a downscaled proxy.
+
+**Gate:** text edge strength at 2x / 6x / 10x at or above stock; no halos or ghosting on moving subjects (merge rejects motion like Night does).
+
+### Order (recommended)
+S0 → Z1.1 (minutes) → S1 → S2 → S3 → Z1.2 → Z1.3.
+
+### Production risks / rollback
+- Face metering changes exposure on every shot with a face: behind a setting while it's tuned; one commit per step, `git revert` per step.
+- New model adds ~1–16 MB to the APK (MIRNet's removal freed 37 MB).
+- Skin changes are local and bounded; a failed mask skips the stage (the fallback rule).
+
+## Step 4 — What am I missing?
+- Every skin tone must be tested, not one person (doc: "never auto-lighten toward a fair average").
+- Front camera (selfies) is where skin matters most: test front and back.
+- Video is out of scope (stills only).
+- Group photos: meter on all faces, not just the largest, if the HAL gives several.
+
+## Change log
+- 2026-11-08 — Plan written after the competition comparison; owner chose ready-made models over training our own.
+- 2026-11-10 — Owner approved: order as planned; MediaPipe selfie multiclass model for the skin mask. Z1.1 done.

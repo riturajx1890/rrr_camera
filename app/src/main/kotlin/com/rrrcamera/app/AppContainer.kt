@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 private const val TAG = "AppContainer"
+private const val SUPER_RES_ENABLED = false
 
 /**
  * The app's object graph, one per process (design doc 01 §4.1, doc 04 §5).
@@ -96,12 +97,16 @@ class AppContainer(context: Context) {
     val depthEstimator by lazyDepth
     val sceneClassifier by lazyScene
 
-    // Tier-gated: skipped on LOW tier, where CapturePhotoUseCase keeps the
-    // plain digital zoom result.
+    // Off (plan PLAN_SKIN_AND_ZOOM Z1.1): SuperResEngine works on a 400×300
+    // copy of the whole photo and saves its 1600×1200 upscale, so zoomed
+    // photos got invented detail from a tiny image — the same failure as
+    // MIRNet in Night. CapturePhotoUseCase keeps the plain crop + clean-up
+    // until multi-frame zoom (Z1.2) or a native-resolution version (Z1.3).
+    // Set SUPER_RES_ENABLED to bring it back for comparisons.
     private val lazySuperRes = lazy {
-        when (deviceTier) {
-            DeviceTier.LOW -> null
-            DeviceTier.MID, DeviceTier.HIGH -> SuperResEngine(appContext, mlThreads)
+        when {
+            !SUPER_RES_ENABLED || deviceTier == DeviceTier.LOW -> null
+            else -> SuperResEngine(appContext, mlThreads)
         }
     }
     val superResEngine by lazySuperRes
