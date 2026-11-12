@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -214,142 +215,12 @@ fun CameraScreen(
         }
     }
 
-    if (config.mode == CaptureMode.VIDEO) {
-        // Height of the bottom panel (zoom bar, mode bar, shutter row) — the
-        // exposure/focus toggles sit just above it instead of underneath the
-        // gallery thumbnail and flip button.
-        val videoDensity = LocalDensity.current
-        var videoPanelHeight by remember { mutableStateOf(0.dp) }
-        Column(
-            modifier = modifier
-                .fillMaxSize()
-                .background(CameraBackground)
-        ) {
-            topBar(
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars)
-            )
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                // 16:9 frame right below the top bar, like the stock camera —
-                // it used to fill the whole remaining height. The controls
-                // panel below overlays the frame's bottom edge.
-                val (previewWidth, previewHeight) = fitPreview(maxWidth.value, maxHeight.value, VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
-                val panelOverlap = (videoPanelHeight - (maxHeight - previewHeight.dp)).coerceAtLeast(0.dp)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .size(previewWidth.dp, previewHeight.dp)
-                        .modeSwipe(enabled = !isBusy, currentMode = config.mode, onModeSelected = cameraViewModel::selectMode)
-                ) {
-                    Viewfinder(
-                        cameraViewModel = cameraViewModel,
-                        modifier = Modifier.fillMaxSize(),
-                        onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
-                        onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
-                    )
-                    if (settings.gridEnabled) {
-                        GridOverlay(modifier = Modifier.fillMaxSize())
-                    }
-                    ViewfinderOverlayContent(
-                        config = config,
-                        isFocusLocked = isFocusLocked,
-                        isManualFocus = isManualFocus,
-                        focusDistance = focusDistance,
-                        isExposureSliderOpen = isExposureSliderOpen,
-                        cameraStatus = cameraStatus,
-                        onRetryCamera = cameraViewModel::retryCamera,
-                        errorMessage = captureError ?: recordingError,
-                        onDismissError = { cameraViewModel.dismissCaptureError(); videoViewModel.dismissRecordingError() },
-                        focusTapOffset = focusTapOffset,
-                        lockedFocusOffset = lockedFocusOffset,
-                        onFocusRingFinished = { focusTapOffset = null },
-                        onUnlockFocus = { cameraViewModel.unlockFocus(); lockedFocusOffset = null },
-                        onToggleExposureSlider = { isExposureSliderOpen = !isExposureSliderOpen },
-                        onExposureChange = cameraViewModel::setExposureCompensation,
-                        onManualFocusChange = cameraViewModel::setFocusDistance,
-                        onDisableManualFocus = cameraViewModel::disableManualFocus,
-                        showZoomBar = false,
-                        bottomInset = panelOverlap
-                    )
-                }
-
-                if (isRecording) {
-                    Text(
-                        text = formatDuration(recordingDurationMillis),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = CameraText.body,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = CameraSpacing.lg)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(CameraRadius.sm))
-                            .background(Color.Black.copy(alpha = CameraAlpha.scrim))
-                            .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
-                    )
-                }
-
-                if (pickerExpanded) {
-                    VideoResolutionPicker(
-                        selectedQuality = config.videoQuality,
-                        selectedFps = config.videoFps,
-                        onQualitySelected = cameraViewModel::setVideoQuality,
-                        onFpsSelected = cameraViewModel::setVideoFps,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .onSizeChanged { videoPanelHeight = with(videoDensity) { it.height.toDp() } }
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = CameraAlpha.busy))
-                            )
-                        )
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(bottom = CameraSpacing.xxxl, top = CameraSpacing.xxl),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    ZoomBar(
-                        currentRatio = config.zoomRatio,
-                        ticks = zoomTicks,
-                        minZoom = config.zoomMinRatio,
-                        maxZoom = config.zoomMaxRatio,
-                        onZoomChanged = cameraViewModel::setZoomRatio,
-                        modifier = Modifier.padding(bottom = CameraSpacing.md)
-                    )
-                    ModeBar(
-                        selectedMode = config.mode,
-                        onModeSelected = cameraViewModel::selectMode,
-                        isLocked = isBusy,
-                        modifier = Modifier.padding(bottom = CameraSpacing.lg)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = CameraSpacing.xxl),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = false, onClick = onNavigateToGallery, enabled = !isBusy)
-                        VideoShutter(
-                            onStartRecording = videoViewModel::startRecording,
-                            onStopRecording = videoViewModel::stopRecording,
-                            isRecording = isRecording
-                        )
-                        FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    // Photo / Portrait / Night — stock-camera layout: full-width 4:3 preview, floating top
-    // bar, bottom panel takes the remaining height (see computeCameraLayout).
+    // One layout for every mode — stock-camera style: full-width preview, floating top bar,
+    // bottom panel takes the remaining height (see computeCameraLayout). Zoom, exposure,
+    // mode bar and shutter sit at the same height in every mode. Video's 16:9 preview is
+    // just taller and runs on under the bottom panel, which turns translucent over it
+    // (Video used to have its own layout, and every control jumped on Photo <-> Video).
+    val isVideo = config.mode == CaptureMode.VIDEO
     val density = LocalDensity.current
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -368,19 +239,27 @@ fun CameraScreen(
             topBarHeight = topBarHeightDp
         )
         val overlayTopPadding = spec.overlayTopInset.dp + CameraSpacing.sm
+        // Video: 16:9, full width when it fits below the top bar, narrower (never cut off) when not.
+        val (previewWidth, previewHeight) = if (isVideo) {
+            fitPreview(maxWidth.value, maxHeight.value - spec.viewfinderTop, VIDEO_PREVIEW_HEIGHT_PER_WIDTH)
+        } else {
+            maxWidth.value to spec.viewfinderHeight
+        }
+        val previewBottom = spec.viewfinderTop + previewHeight
 
         Box(
             modifier = Modifier
-                .offset(y = spec.viewfinderTop.dp)
-                .fillMaxWidth()
-                .height(spec.viewfinderHeight.dp)
+                .offset(x = ((maxWidth.value - previewWidth) / 2f).dp, y = spec.viewfinderTop.dp)
+                .width(previewWidth.dp)
+                .height(previewHeight.dp)
                 .modeSwipe(enabled = !isBusy, currentMode = config.mode, onModeSelected = cameraViewModel::selectMode)
         ) {
             Viewfinder(
                 cameraViewModel = cameraViewModel,
                 modifier = Modifier.fillMaxSize(),
                 // What the shot will look like; Main is the camera's own rendering (no pass).
-                previewFilter = selectedFilter?.takeIf { it.isLook() }?.profile,
+                // Video doesn't record filters, so it previews none.
+                previewFilter = selectedFilter?.takeIf { it.isLook() && !isVideo }?.profile,
                 onFocusTap = { focusTapOffset = it; lockedFocusOffset = null },
                 onFocusLongPress = { lockedFocusOffset = it; focusTapOffset = null }
             )
@@ -439,6 +318,31 @@ fun CameraScreen(
                 onDismiss = cameraViewModel::dismissSceneSuggestion,
                 modifier = Modifier.align(Alignment.TopEnd).padding(end = CameraSpacing.sm, top = overlayTopPadding)
             )
+
+            if (isVideo && isRecording) {
+                Text(
+                    text = formatDuration(recordingDurationMillis),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = CameraText.body,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = overlayTopPadding)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(CameraRadius.sm))
+                        .background(Color.Black.copy(alpha = CameraAlpha.scrim))
+                        .padding(horizontal = CameraSpacing.sm, vertical = CameraSpacing.xs)
+                )
+            }
+            if (isVideo && pickerExpanded) {
+                VideoResolutionPicker(
+                    selectedQuality = config.videoQuality,
+                    selectedFps = config.videoFps,
+                    onQualitySelected = cameraViewModel::setVideoQuality,
+                    onFpsSelected = cameraViewModel::setVideoFps,
+                    options = config.videoOptions,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = spec.overlayTopInset.dp)
+                )
+            }
         }
 
         // Floating top bar — the scrim is invisible over the black area above the preview and
@@ -461,14 +365,14 @@ fun CameraScreen(
         }
 
         // Bottom panel: everything below the preview. Overlaps the preview (semi-transparent)
-        // only when the screen is too short to fit both.
+        // when the screen is too short to fit both, and always in Video (taller preview).
         Column(
             modifier = Modifier
                 .offset(y = spec.controlsTop.dp)
                 .fillMaxWidth()
                 .height(maxHeight - spec.controlsTop.dp)
                 .background(
-                    if (spec.controlsTop < spec.viewfinderBottom) Color.Black.copy(alpha = CameraAlpha.muted) else CameraBackground
+                    if (spec.controlsTop < previewBottom) Color.Black.copy(alpha = CameraAlpha.muted) else CameraBackground
                 )
                 .pointerInput(Unit) {}
                 .windowInsetsPadding(WindowInsets.navigationBars)
@@ -489,14 +393,22 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GalleryThumbnail(lastMediaUri = lastMedia?.uri, isProcessing = processingCount > 0, onClick = onNavigateToGallery, enabled = !isBusy)
-                StillShutter(
-                    onCapture = when (config.mode) {
-                        CaptureMode.PORTRAIT -> { { cameraViewModel.capturePortraitPhoto(selectedFilter) } }
-                        CaptureMode.NIGHT -> { { cameraViewModel.captureNightPhoto(selectedFilter) } }
-                        else -> { { cameraViewModel.capturePhoto(selectedFilter) } }
-                    },
-                    isCapturing = !canShoot
-                )
+                if (isVideo) {
+                    VideoShutter(
+                        onStartRecording = videoViewModel::startRecording,
+                        onStopRecording = videoViewModel::stopRecording,
+                        isRecording = isRecording
+                    )
+                } else {
+                    StillShutter(
+                        onCapture = when (config.mode) {
+                            CaptureMode.PORTRAIT -> { { cameraViewModel.capturePortraitPhoto(selectedFilter) } }
+                            CaptureMode.NIGHT -> { { cameraViewModel.captureNightPhoto(selectedFilter) } }
+                            else -> { { cameraViewModel.capturePhoto(selectedFilter) } }
+                        },
+                        isCapturing = !canShoot
+                    )
+                }
                 FlipCameraButton(onClick = cameraViewModel::flipCamera, enabled = !isBusy)
             }
         }
@@ -527,9 +439,7 @@ private fun BoxScope.ViewfinderOverlayContent(
     showZoomBar: Boolean,
     zoomTicks: List<Float> = emptyList(),
     onZoomChanged: (Float) -> Unit = {},
-    topInset: Dp = CameraSpacing.lg,
-    /** Height of whatever panel covers the bottom of this overlay (Video mode's controls) — the toggles are placed above it. */
-    bottomInset: Dp = 0.dp
+    topInset: Dp = CameraSpacing.lg
 ) {
     ZoomLevelIndicator(zoomRatio = config.zoomRatio, modifier = Modifier.align(Alignment.Center))
 
@@ -606,7 +516,7 @@ private fun BoxScope.ViewfinderOverlayContent(
             isOpen = isExposureSliderOpen,
             onToggle = onToggleExposureSlider,
             onExposureChange = onExposureChange,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = CameraSpacing.lg, bottom = CameraSpacing.md)
         )
         if (config.supportsManualFocus) {
             FocusControl(
@@ -614,7 +524,7 @@ private fun BoxScope.ViewfinderOverlayContent(
                 focusDistance = focusDistance,
                 onToggle = { if (isManualFocus) onDisableManualFocus() else onManualFocusChange(DEFAULT_MANUAL_FOCUS_DISTANCE) },
                 onManualFocusChange = onManualFocusChange,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = CameraSpacing.lg, bottom = bottomInset + CameraSpacing.md)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = CameraSpacing.lg, bottom = CameraSpacing.md)
             )
         }
     }

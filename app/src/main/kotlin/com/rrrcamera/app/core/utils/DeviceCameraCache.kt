@@ -5,9 +5,16 @@ import android.os.Build
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraExtensionCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.util.Log
+import android.util.Size
 import com.rrrcamera.app.camera.LensDetector
 import com.rrrcamera.app.camera.PhysicalLens
+import com.rrrcamera.app.camera.PixelSize
+import com.rrrcamera.app.camera.VideoOptions
+import com.rrrcamera.app.data.model.VideoQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +64,8 @@ object DeviceCameraCache {
         }.getOrNull()
 
         cameraExtensions = probeExtensions(cameraManager)
+        videoOptions = probeVideoOptions(cameraManager)
+        Log.i(TAG, "video options: $videoOptions")
 
         Log.d(TAG, "warmed: cameraCount=$cameraCount, backLenses=$backLenses")
         Log.i(TAG, "camera extensions (vendor Night/HDR/Bokeh/Auto): $cameraExtensions")
@@ -79,6 +88,32 @@ object DeviceCameraCache {
             }.filterValues { it.isNotEmpty() }
         }.getOrDefault(emptyMap())
     }
+
+    /** Recordable resolutions and frame rates per camera id (plan PLAN_VIDEO V2); empty until [warm] runs. */
+    var videoOptions: Map<String, Map<VideoQuality, List<Int>>> = emptyMap()
+        private set
+
+    private fun probeVideoOptions(manager: CameraManager): Map<String, Map<VideoQuality, List<Int>>> = runCatching {
+        val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder }
+        fun encoderSupports(width: Int, height: Int, fps: Int): Boolean = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC).any { mime ->
+            encoders.any { info ->
+                info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                    runCatching { info.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true }.getOrDefault(false)
+            }
+        }
+        manager.cameraIdList.associateWith { id ->
+            val chars = manager.getCameraCharacteristics(id)
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return@associateWith emptyMap()
+            val sizes = map.getOutputSizes(MediaRecorder::class.java).orEmpty().map { PixelSize(it.width, it.height) }
+            val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty().map { it.lower..it.upper }
+            VideoOptions.probe(
+                sizes,
+                ranges,
+                minFrameDurationNs = { size -> runCatching { map.getOutputMinFrameDuration(MediaRecorder::class.java, Size(size.width, size.height)) }.getOrDefault(0L) },
+                encoderSupports = ::encoderSupports
+            )
+        }.filterValues { it.isNotEmpty() }
+    }.getOrDefault(emptyMap())
 
     private fun extensionName(extension: Int): String = when (extension) {
         CameraExtensionCharacteristics.EXTENSION_AUTOMATIC -> "AUTOMATIC"

@@ -17,10 +17,11 @@ enum class FlashMode {
     ON
 }
 
-enum class VideoQuality {
-    HD,
-    FHD,
-    UHD
+/** Recording resolutions, smallest first. Only those the open camera supports are offered (VideoOptions). */
+enum class VideoQuality(val width: Int, val height: Int, val label: String) {
+    FHD(1920, 1080, "1080p"),
+    QHD(2560, 1440, "2K"),
+    UHD(3840, 2160, "4K")
 }
 
 /**
@@ -62,7 +63,13 @@ data class CameraConfig(
     /** See SessionInfo.extensions. */
     val extensions: List<String> = emptyList(),
     /** See SessionInfo.supportsManualFocus. */
-    val supportsManualFocus: Boolean = false
+    val supportsManualFocus: Boolean = false,
+    /**
+     * What this camera can record: frame rates per resolution (VideoOptions).
+     * Empty when unknown. [videoQuality] / [videoFps] are already the
+     * supported values the recording will use.
+     */
+    val videoOptions: Map<VideoQuality, List<Int>> = emptyMap()
 ) {
     companion object {
         /** Before the first open, [info] is null and the session-reported fields keep their defaults. */

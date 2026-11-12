@@ -75,11 +75,7 @@ fun VideoControlsBar(
             }
         }
 
-        val qualityLabel = when (selectedQuality) {
-            VideoQuality.HD -> "720P"
-            VideoQuality.FHD -> "1080P"
-            VideoQuality.UHD -> "4K"
-        }
+        val qualityLabel = selectedQuality.label.uppercase()
         val chipColor = if (isRecording) CameraOnSurfaceMuted.copy(alpha = CameraAlpha.faint) else CameraOnSurfaceMuted
         Row(
             modifier = Modifier

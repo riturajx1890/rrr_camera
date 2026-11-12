@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.rrrcamera.app.camera.VideoOptions
 import com.rrrcamera.app.data.model.VideoQuality
 import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraAlpha
@@ -30,18 +31,14 @@ import com.rrrcamera.app.ui.theme.CameraRadius
 import com.rrrcamera.app.ui.theme.CameraSpacing
 import com.rrrcamera.app.ui.theme.CameraSurfaceVariant
 
-private val QUALITIES = listOf(
-    VideoQuality.HD to "720p",
-    VideoQuality.FHD to "1080p",
-    VideoQuality.UHD to "4K"
-)
-private val FPS_OPTIONS = listOf(30, 60)
-
 /**
  * The panel triggered by the "1080P 30" chip in VideoControlsBar. Rendered
  * by CameraScreen as an overlay floating on top of the live preview — a
  * translucent scrim, not an opaque panel — so the camera feed stays
  * visible underneath, matching the rest of the Video mode UI.
+ *
+ * Shows only the resolutions this camera can record, and only the frame
+ * rates it can record at the selected one (plan PLAN_VIDEO V2).
  */
 @Composable
 fun VideoResolutionPicker(
@@ -49,8 +46,12 @@ fun VideoResolutionPicker(
     selectedFps: Int,
     onQualitySelected: (VideoQuality) -> Unit,
     onFpsSelected: (Int) -> Unit,
+    /** What this camera can record (VideoOptions); empty when unknown, then every option is shown. */
+    options: Map<VideoQuality, List<Int>> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
+    val qualities = if (options.isEmpty()) VideoQuality.entries else VideoQuality.entries.filter { it in options }
+    val frameRates = options[selectedQuality] ?: VideoOptions.FRAME_RATES
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -64,9 +65,9 @@ fun VideoResolutionPicker(
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(CameraSpacing.sm), modifier = Modifier.fillMaxWidth()) {
-            QUALITIES.forEach { (quality, label) ->
+            qualities.forEach { quality ->
                 OptionPill(
-                    text = label,
+                    text = quality.label,
                     selected = quality == selectedQuality,
                     modifier = Modifier.weight(1f)
                 ) { onQualitySelected(quality) }
@@ -79,7 +80,7 @@ fun VideoResolutionPicker(
                 .fillMaxWidth()
                 .padding(top = CameraSpacing.sm)
         ) {
-            FPS_OPTIONS.forEach { fps ->
+            frameRates.forEach { fps ->
                 OptionPill(
                     text = "$fps fps",
                     selected = fps == selectedFps,
@@ -97,7 +98,7 @@ fun VideoResolutionPicker(
         ) {
             Text(text = "Default quality", color = CameraOnSurface)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val qualityLabel = QUALITIES.first { it.first == selectedQuality }.second
+                val qualityLabel = selectedQuality.label
                 Text(text = "$qualityLabel at $selectedFps fps", color = CameraOnSurfaceMuted)
                 Icon(imageVector = Icons.Filled.ChevronRight, contentDescription = null, tint = CameraOnSurfaceMuted)
             }

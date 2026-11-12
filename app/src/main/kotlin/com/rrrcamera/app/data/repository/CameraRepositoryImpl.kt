@@ -6,6 +6,7 @@ import com.rrrcamera.app.camera.CameraDevicePort
 import com.rrrcamera.app.camera.PhysicalLens
 import com.rrrcamera.app.camera.RecordingEvent
 import com.rrrcamera.app.camera.RecordingResult
+import com.rrrcamera.app.camera.VideoOptions
 import com.rrrcamera.app.camera.ZoomMath
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.data.model.CameraConfig
@@ -48,7 +49,8 @@ class CameraRepositoryImpl(
     // "Save location" (Q3.3): the newest recent fix, and a background refresh.
     private val location: () -> Location? = { null },
     private val refreshLocation: () -> Unit = {},
-    private val extensionsFor: (String) -> List<String> = { DeviceCameraCache.cameraExtensions[it].orEmpty() }
+    private val extensionsFor: (String) -> List<String> = { DeviceCameraCache.cameraExtensions[it].orEmpty() },
+    private val videoOptionsFor: (String) -> Map<VideoQuality, List<Int>> = { DeviceCameraCache.videoOptions[it].orEmpty() }
 ) : CameraRepository {
 
     private val intent = MutableStateFlow(CameraIntent())
@@ -96,14 +98,30 @@ class CameraRepositoryImpl(
     }
 
     private fun computeSessionConfig(): SessionConfig {
-        val wanted = intent.value
+        val wanted = effectiveIntent()
         val front = if (wanted.lens == Lens.FRONT) frontCameraId() else null
         return sessionConfigFor(wanted, backLenses(), front)
     }
 
+    /**
+     * The intent with its video resolution and frame rate brought within
+     * what the camera it opens can record (plan PLAN_VIDEO V2). The user's
+     * own choice stays in [intent], so flipping back to a camera that can do
+     * it restores it. The camera id doesn't depend on video settings, so
+     * it's worked out first.
+     */
+    private fun effectiveIntent(): CameraIntent {
+        val wanted = intent.value
+        val front = if (wanted.lens == Lens.FRONT) frontCameraId() else null
+        val cameraId = sessionConfigFor(wanted, backLenses(), front).cameraId
+        val (quality, fps) = VideoOptions.effective(wanted.videoQuality, wanted.videoFps, videoOptionsFor(cameraId))
+        return wanted.copy(videoQuality = quality, videoFps = fps)
+    }
+
     private fun refresh() {
         _sessionConfig.value = computeSessionConfig()
-        _config.value = CameraConfig.of(intent.value, _sessionConfig.value, sessionInfo.value)
+        _config.value = CameraConfig.of(effectiveIntent(), _sessionConfig.value, sessionInfo.value)
+            .copy(videoOptions = videoOptionsFor(_sessionConfig.value.cameraId))
     }
 
     private fun updateIntent(change: (CameraIntent) -> CameraIntent) {
@@ -202,11 +220,10 @@ class CameraRepositoryImpl(
     // dropping any AE/AF lock or manual focus — hence the generation bumps.
     override suspend fun startVideoRecording(): Result<Unit> = runCatching {
         _sessionGeneration.update { it + 1 }
-        val wanted = intent.value
-        val (width, height) = wanted.videoQuality.toDimensions()
+        val wanted = effectiveIntent()
         cameraEngine.startVideoRecording(
-            width = width,
-            height = height,
+            width = wanted.videoQuality.width,
+            height = wanted.videoQuality.height,
             fps = wanted.videoFps,
             useH265 = true,
             stabilizationEnabled = wanted.stabilizationEnabled,
@@ -216,7 +233,7 @@ class CameraRepositoryImpl(
 
     override suspend fun stopVideoRecording(): Result<RecordingResult> = runCatching {
         _sessionGeneration.update { it + 1 }
-        val wanted = intent.value
+        val wanted = effectiveIntent()
         cameraEngine.stopVideoRecording(wanted.mode, wanted.videoFps, wanted.stabilizationEnabled)
     }
 
@@ -274,11 +291,5 @@ class CameraRepositoryImpl(
 
     override fun setFocusDistance(distance: Float) {
         cameraEngine.setFocusDistance(distance)
-    }
-
-    private fun VideoQuality.toDimensions(): Pair<Int, Int> = when (this) {
-        VideoQuality.HD -> 1280 to 720
-        VideoQuality.FHD -> 1920 to 1080
-        VideoQuality.UHD -> 3840 to 2160
     }
 }
