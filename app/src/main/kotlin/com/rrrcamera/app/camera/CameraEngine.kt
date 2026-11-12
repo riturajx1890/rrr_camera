@@ -160,6 +160,10 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     // detection; OFF when it has none. Camera thread only.
     private var faceDetectMode: Int = CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
     private var faceTracker = FaceMeteringTracker(4000, 3000)
+    // The repeating request is a video one (video preview or recording): it
+    // keeps video tuning when flash changes rebuild it (plan PLAN_VIDEO V3.3).
+    private var videoRequest = false
+    private var videoStabilization = true
     // A tap, a lock or manual focus owns the metering regions; faces wait.
     private var userOwnsMetering = false
 
@@ -452,7 +456,13 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 // reality. GCam sets this on every request; so do we.
                 it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
                 it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-                IspTuning.applyToPreview(it, flashMode, isFrontCamera, supportsVendorAwb)
+                videoRequest = mode == CaptureMode.VIDEO
+                videoStabilization = stabilizationEnabled
+                if (videoRequest) {
+                    IspTuning.applyToVideo(it, flashMode, isFrontCamera, supportsVendorAwb, stabilizationEnabled)
+                } else {
+                    IspTuning.applyToPreview(it, flashMode, isFrontCamera, supportsVendorAwb)
+                }
                 if (faceDetectMode != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) {
                     it.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, faceDetectMode)
                 }
@@ -755,7 +765,11 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
         try {
-            IspTuning.applyToPreview(builder, flashMode, isFrontCamera, supportsVendorAwb)
+            if (videoRequest) {
+                IspTuning.applyToVideo(builder, flashMode, isFrontCamera, supportsVendorAwb, videoStabilization)
+            } else {
+                IspTuning.applyToPreview(builder, flashMode, isFrontCamera, supportsVendorAwb)
+            }
             session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFlashMode: ${e.message}")
@@ -1268,8 +1282,8 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                 set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
+                IspTuning.applyToVideo(this, flashMode, isFrontCamera, supportsVendorAwb, stabilizationEnabled)
                 applyVideoTuning(this, fps, stabilizationEnabled)
-                IspTuning.applyToPreview(this, flashMode, isFrontCamera, supportsVendorAwb)
             }
             previewRequestBuilder = builder
 

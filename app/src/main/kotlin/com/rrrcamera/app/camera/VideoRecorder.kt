@@ -68,7 +68,8 @@ class VideoRecorder(private val context: Context) {
         outputFile = file
 
         recorder.apply {
-            if (effectiveAudio) setAudioSource(MediaRecorder.AudioSource.MIC)
+            // CAMCORDER: the source phones tune for video (stereo where the mics allow).
+            if (effectiveAudio) setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setOutputFile(file.absolutePath)
@@ -76,10 +77,13 @@ class VideoRecorder(private val context: Context) {
             if (effectiveAudio) setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             setVideoSize(width, height)
             setVideoFrameRate(fps)
-            setVideoEncodingBitRate(resolutionToBitrate(height, fps))
+            setVideoEncodingBitRate(VideoBitrate.forRecording(width, height, fps, hevc))
+            // Like the stock camera: 48 kHz stereo (plan PLAN_VIDEO V3.2). A mono
+            // mic is recorded as mono by the platform.
             if (effectiveAudio) {
-                setAudioSamplingRate(44100)
-                setAudioEncodingBitRate(128_000)
+                setAudioChannels(2)
+                setAudioSamplingRate(48_000)
+                setAudioEncodingBitRate(192_000)
             }
             prepare()
         }
@@ -187,15 +191,5 @@ class VideoRecorder(private val context: Context) {
         }
         file.delete()
         return uri
-    }
-
-    // ~10 Mbps for 1080p, 20 Mbps for 2K, 50 Mbps for 4K — doubled above 30fps.
-    private fun resolutionToBitrate(height: Int, fps: Int): Int {
-        val base = when {
-            height >= 2160 -> 50_000_000
-            height >= 1440 -> 20_000_000
-            else -> 10_000_000
-        }
-        return if (fps > 30) base * 2 else base
     }
 }

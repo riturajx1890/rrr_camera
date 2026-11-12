@@ -36,6 +36,33 @@ object IspTuning {
         applyAeFlashPreview(builder, flashMode)
     }
 
+    /**
+     * The video preview and the recording request (plan PLAN_VIDEO V3.3):
+     * continuous-video AF, which refocuses smoothly instead of the photo
+     * mode's snap-and-hunt, and the FAST noise-reduction and edge modes —
+     * Camera2's HIGH_QUALITY modes may lower the frame rate, so a 30 fps
+     * clip could stutter. OIS follows the stabilization setting.
+     */
+    fun applyToVideo(
+        builder: CaptureRequest.Builder,
+        flashMode: FlashMode,
+        isFrontCamera: Boolean,
+        supportsVendorAwb: Boolean,
+        stabilizationEnabled: Boolean
+    ) {
+        applyCapturePipeline(builder, isFrontCamera, supportsVendorAwb, video = true)
+        safe("AF-video") {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        }
+        safe("OIS-video") {
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (stabilizationEnabled) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+        }
+        applyAeFlashPreview(builder, flashMode)
+    }
+
     fun applyToCapture(
         builder: CaptureRequest.Builder,
         flashMode: FlashMode,
@@ -54,20 +81,21 @@ object IspTuning {
     }
 
     // ── Shared pipeline settings — applied to both preview and capture ──────
-    private fun applyCapturePipeline(builder: CaptureRequest.Builder, isFrontCamera: Boolean, supportsVendorAwb: Boolean) {
+    private fun applyCapturePipeline(builder: CaptureRequest.Builder, isFrontCamera: Boolean, supportsVendorAwb: Boolean, video: Boolean = false) {
         safe("AWB") {
             val awbMode = if (isFrontCamera || !supportsVendorAwb) CaptureRequest.CONTROL_AWB_MODE_AUTO else AWB_MODE_VENDOR
             builder.set(CaptureRequest.CONTROL_AWB_MODE, awbMode)
         } fallback {
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         }
+        val fast = isFrontCamera || video
         safe("EdgeMode") {
-            builder.set(CaptureRequest.EDGE_MODE, if (isFrontCamera) CaptureRequest.EDGE_MODE_FAST else CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+            builder.set(CaptureRequest.EDGE_MODE, if (fast) CaptureRequest.EDGE_MODE_FAST else CaptureRequest.EDGE_MODE_HIGH_QUALITY)
         }
         safe("NoiseReduction") {
             builder.set(
                 CaptureRequest.NOISE_REDUCTION_MODE,
-                if (isFrontCamera) CaptureRequest.NOISE_REDUCTION_MODE_FAST else CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                if (fast) CaptureRequest.NOISE_REDUCTION_MODE_FAST else CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
             )
         }
         safe("ToneMap") { builder.set(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_HIGH_QUALITY) }

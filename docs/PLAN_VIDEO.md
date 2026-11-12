@@ -25,11 +25,13 @@ Status: in progress, 2026-11-12. Owner asked: (1) the UI misaligns when switchin
 
 - [x] **V1 One layout for every mode.** Video uses the Photo layout; its 16:9 preview (full width, or narrower when it wouldn't fit — never cut off) runs on under the bottom panel, which turns translucent over it. Zoom, exposure/focus, mode bar and shutter sit at the same height in every mode.
 - [x] **V2 Supported options only.** `VideoQuality` = 1080p / 2K (2560×1440) / 4K. At start-up `DeviceCameraCache` probes each camera: exact MediaRecorder size listed; per frame rate an AE range covering it, the size's minimum frame duration ≤ 1/fps, and an HEVC or AVC encoder accepting that size at that rate (`VideoOptions.probe`). The picker shows only those; a choice the current camera can't record falls back to the closest below (`VideoOptions.effective`), the user's own choice is kept for cameras that can. An old saved "720p" becomes 1080p.
-- [ ] **V3 Quality.**
-  - V3.1 Bitrate per resolution and codec, matched to the stock camera's clips (measure first).
-  - V3.2 Audio: 48 kHz, stereo where the mic allows, 192 kbit/s.
-  - V3.3 Request tuning while recording: continuous-video AF, high-quality noise reduction and edge where the HAL supports them at the frame rate, video stabilization (check it's really on).
-  - V3.4 Device check: record the same scene with stock and rrr at each resolution; compare resolution, fps, bitrate, sharpness, noise and audio.
+- [~] **V3 Quality.**
+  - [x] V3.1 Bitrate (`VideoBitrate`): anchored on the stock camera's own clips — vivo 1080p30 is **H.264 at ~17 Mbit/s** (avc1; 16–19 across the owner's clips). rrr: H.264 18 / H.265 14 Mbit/s at 1080p30, × pixels^0.75 (2K ≈ ×1.5, 4K ≈ ×2.8), ×1.5 at 60 fps (was 10 / 20 / 50, ×2). Unit-tested.
+  - [x] V3.2 Audio: stock is AAC **48 kHz stereo**; rrr was 44.1 kHz mono from the `MIC` source. Now `CAMCORDER` source, 2 channels, 48 kHz, 192 kbit/s.
+  - [x] V3.3 Request tuning: video preview and recording now use `IspTuning.applyToVideo` — **continuous-video AF** (the photo AF mode had overridden TEMPLATE_RECORD's), **FAST** noise reduction and edge (HIGH_QUALITY may lower the frame rate), OIS following the stabilization toggle; a flash change keeps the video tuning.
+  - [ ] V3.4 Device check with motion: the same moving scene with stock and rrr at 1080p and 4K — compare bitrate, sharpness, noise, focus smoothness and audio by eye/ear.
+
+  *vivo 2026-11-12:* a 2K clip is H.265 (hvc1) with AAC 48 kHz, 2 channels — audio now matches stock. Static indoor scenes come out at 8–9 Mbit/s at 2K (old builds: 1–3 Mbit/s at 1080p): the encoder is variable-bitrate and spends up to the target only with motion, which is why V3.4 needs a moving scene.
 
 **Gate:** V1 controls at identical y in Photo and Video; V2 picker matches the probe on back and front cameras; V3 clips at least as sharp and clean as stock at the same resolution.
 
