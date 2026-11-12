@@ -1,8 +1,14 @@
 package com.rrrcamera.app.domain.usecase
 
 import android.graphics.Bitmap
+import android.util.Log
 import com.rrrcamera.app.camera.CleanPhoto
+import com.rrrcamera.app.camera.NightMerge
 import com.rrrcamera.app.camera.ZoomMath
+import com.rrrcamera.app.camera.ZoomMerge
+import com.rrrcamera.app.camera.createArgbBitmap
+import com.rrrcamera.app.camera.forRowBands
+import com.rrrcamera.app.camera.pixelSpace
 import com.rrrcamera.app.camera.superResApplies
 import com.rrrcamera.app.core.utils.DeviceCameraCache
 import com.rrrcamera.app.data.model.CameraConfig
@@ -12,6 +18,17 @@ import com.rrrcamera.app.data.repository.GalleryRepository
 import com.rrrcamera.app.ml.SkinSegmenter
 import com.rrrcamera.app.ml.SuperResEngine
 import com.rrrcamera.app.profiles.BaseFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private const val TAG = "CapturePhoto"
+
+// Multi-frame zoom (plan PLAN_SKIN_AND_ZOOM Z1.2): from this much digital
+// zoom beyond the lens in use, with this many frames. False to compare without.
+private const val ZOOM_MERGE_ENABLED = true
+internal const val ZOOM_MERGE_MIN_DIGITAL = 1.4f
+internal const val ZOOM_MERGE_FRAMES = 6
+private const val ZOOM_BAND_ROWS = 128
 
 /**
  * A plain photo: one frame, then clean-up → [superResEngine]? → the chosen
@@ -29,8 +46,62 @@ class CapturePhotoUseCase(
     private val superResEngine: SuperResEngine?,
     private val skinSegmenter: SkinSegmenter? = null
 ) {
-    /** Takes the frame; the returned shot processes and saves it. */
-    suspend fun acquire(filter: BaseFilter?): PendingShot = shotFrom(cameraRepository.captureFrame(), filter)
+    /**
+     * Takes the frame; the returned shot processes and saves it. At
+     * [ZOOM_MERGE_MIN_DIGITAL] or more digital zoom it takes a short burst
+     * instead, merged at sub-pixel offsets (plan PLAN_SKIN_AND_ZOOM Z1.2).
+     */
+    suspend fun acquire(filter: BaseFilter?): PendingShot {
+        if (ZOOM_MERGE_ENABLED && digitalZoom(cameraRepository.config.value) >= ZOOM_MERGE_MIN_DIGITAL) {
+            return zoomShotFrom(cameraRepository.captureBurst(ZOOM_MERGE_FRAMES), filter)
+        }
+        return shotFrom(cameraRepository.captureFrame(), filter)
+    }
+
+    /** A digital-zoom shot from a burst: merged, then developed like any photo. Any failure saves the first frame alone. */
+    private fun zoomShotFrom(frames: List<ByteArray>, filter: BaseFilter?): PendingShot {
+        if (frames.size < 2) return shotFrom(frames.first(), filter)
+        val displayName = "RRR_${System.currentTimeMillis()}"
+        val quality = cameraRepository.config.value.jpegQuality
+        val skin = skinSegmenter.takeIf { cameraRepository.facesInView > 0 }
+        return PendingShot {
+            val merged = stageOrNull("zoom merge") { mergeZoomFrames(frames) }
+            val photo = if (merged != null) {
+                galleryRepository.saveProcessed(displayName, develop(merged, null, skin, filter, displayName), exifSource = frames.first(), jpegQuality = quality)
+            } else {
+                galleryRepository.saveDeveloped(displayName, frames.first(), quality) { decoded -> develop(decoded, null, skin, filter, displayName) }
+            }
+            CaptureOutcome(photo)
+        }
+    }
+
+    /**
+     * The burst merged onto its first frame: each other frame is aligned to a
+     * fraction of a pixel and added, one at a time (only one extra frame's
+     * pixels are ever held), leaving out whatever moved.
+     */
+    private suspend fun mergeZoomFrames(frames: List<ByteArray>): Bitmap {
+        val first = decodeFrame(frames.first())
+        val width = first.width
+        val height = first.height
+        val space = first.pixelSpace()
+        val reference = NightMerge.pixelsOf(first)
+        val accumulator = ZoomMerge.Accumulator(reference, width, height)
+        frames.drop(1).forEachIndexed { k, jpeg ->
+            val decoded = decodeFrame(jpeg)
+            if (decoded.width != width || decoded.height != height) {
+                decoded.recycle()
+                return@forEachIndexed
+            }
+            val pixels = NightMerge.pixelsOf(decoded)
+            val (dx, dy) = withContext(Dispatchers.Default) { ZoomMerge.estimateShift(reference, pixels, width, height) }
+            Log.i(TAG, "zoom frame ${k + 2}: shift ${"%.2f".format(dx)}, ${"%.2f".format(dy)} px")
+            forRowBands(height, ZOOM_BAND_ROWS) { y0, y1 -> accumulator.addRows(pixels, dx, dy, y0, y1) }
+        }
+        // The result goes into the reference's own array: each pixel only reads itself first.
+        forRowBands(height, ZOOM_BAND_ROWS) { y0, y1 -> accumulator.resultRows(reference, y0, y1) }
+        return createArgbBitmap(reference, width, height, space)
+    }
 
     /** A frame for CaptureAutoHdrUseCase to inspect before it decides what to take. */
     suspend fun captureTrialFrame(): ByteArray = cameraRepository.captureFrame()

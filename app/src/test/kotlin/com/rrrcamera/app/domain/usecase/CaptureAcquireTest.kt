@@ -95,6 +95,15 @@ class CaptureAcquireTest {
     }
 
     @Test
+    fun `a digitally zoomed Photo takes a short burst for multi-frame zoom`() = runTest {
+        val repo = repository()
+        repo.setZoomRatio(2f)
+        camera.calls.clear()
+        CapturePhotoUseCase(repo, gallery, superResEngine = null).acquire(filter = null)
+        assertEquals(listOf("burst($ZOOM_MERGE_FRAMES)"), camera.calls.filterNot { it.startsWith("location") })
+    }
+
+    @Test
     fun `Photo takes one frame and saves nothing`() = runTest {
         val repo = repository()
         CapturePhotoUseCase(repo, gallery, superResEngine = null).acquire(filter = null)
