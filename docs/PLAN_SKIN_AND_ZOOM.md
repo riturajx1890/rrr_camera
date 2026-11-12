@@ -32,9 +32,11 @@ trained model). Tracked like the other plans: phases with exit gates, numbered s
 **Gate:** numbers recorded; the gaps to close are clear.
 
 ### Phase S1 — Find faces (free, no model)
-- [ ] S1.1 Turn on Camera2 face detection (`STATISTICS_FACE_DETECT_MODE`, SIMPLE or FULL where offered). Every phone that supports it reports face rectangles in each preview result, with no model and no cost.
-- [ ] S1.2 Face metering: when a face is found and the user hasn't tapped, set AE/AF regions on the largest face. Backlit faces come out exposed.
-- [ ] S1.3 Pass the face rectangles of the still into processing (for S2/S3). Fallback where the HAL has no face detection: a small face detector model on the still (MediaPipe Face Detector, ~1 MB).
+- [~] S1.1 Turn on Camera2 face detection (`STATISTICS_FACE_DETECT_MODE`, SIMPLE or FULL where offered). Every phone that supports it reports face rectangles in each preview result, with no model and no cost.
+- [~] S1.2 Face metering: when a face is found and the user hasn't tapped, set AE/AF regions on the largest face. Backlit faces come out exposed.
+- [ ] S1.3 *(moved into S2, where it is first used)* Pass the face rectangles of the still into processing (for S2/S3). Fallback where the HAL has no face detection: a small face detector model on the still (MediaPipe Face Detector, ~1 MB).
+
+*S1.1–S1.2 code done 2026-11-12:* FULL/SIMPLE face detection when the camera offers it and has AE regions; `FaceMeteringTracker` (largest face with score ≥ 50, padded 20 %, moves only past 15 % and at most every 300 ms, dropped after 500 ms unseen) sets AE and AF regions; a tap, lock or manual focus takes over and hands back. `FACE_METERING_ENABLED` in `CameraEngine` to compare without. JVM: `FaceMeteringTest` (8). **vivo check open:** `face metering:` log lines; a backlit face brighter than with it off.
 
 **Gate:** backlit face is visibly better exposed than today on the vivo; no change on scenes without faces.
 

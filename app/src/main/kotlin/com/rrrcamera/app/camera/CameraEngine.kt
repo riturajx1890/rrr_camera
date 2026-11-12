@@ -14,6 +14,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraExtensionSession
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -77,6 +78,8 @@ private const val BURST_QUIESCE_TIMEOUT_MS = 1_000L
 // Flash precapture: wait this long for AE to enter PRECAPTURE, then to finish it.
 private const val PRECAPTURE_START_TIMEOUT_MS = 300L
 private const val PRECAPTURE_DONE_TIMEOUT_MS = 1_000L
+// Exposure and focus follow the largest face (plan PLAN_SKIN_AND_ZOOM S1.2). False to compare without.
+private const val FACE_METERING_ENABLED = true
 
 /** What the very first frame told us about the camera that just opened — used to seed UI-facing state (rotation, exposure slider range, and the exact preview buffer size Viewfinder needs to compute its TextureView transform). */
 data class CameraOpenInfo(
@@ -152,6 +155,13 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     private var sensorOrientation: Int = 90
     private var isFrontCamera: Boolean = false
     private var maxAfRegions: Int = 0
+    private var maxAeRegions: Int = 0
+    // Face metering (plan PLAN_SKIN_AND_ZOOM S1): the camera's own face
+    // detection; OFF when it has none. Camera thread only.
+    private var faceDetectMode: Int = CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
+    private var faceTracker = FaceMeteringTracker(4000, 3000)
+    // A tap, a lock or manual focus owns the metering regions; faces wait.
+    private var userOwnsMetering = false
     private var supportsVendorAwb: Boolean = false
     private var chosenPreviewWidth = DEFAULT_PREVIEW_WIDTH
     private var chosenPreviewHeight = DEFAULT_PREVIEW_HEIGHT
@@ -271,6 +281,18 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             isFrontCamera = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
             sensorArraySize = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: Rect(0, 0, 4000, 3000)
             maxAfRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+            maxAeRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+            faceDetectMode = FACE_METERING_ENABLED.let { enabled ->
+                val modes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)?.toSet().orEmpty()
+                when {
+                    !enabled || maxAeRegions == 0 -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
+                    CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL in modes -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL
+                    CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE in modes -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
+                    else -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
+                }
+            }
+            faceTracker = FaceMeteringTracker(sensorArraySize.width(), sensorArraySize.height())
+            userOwnsMetering = false
 
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
@@ -426,6 +448,9 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 it.set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
                 it.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
                 IspTuning.applyToPreview(it, flashMode, isFrontCamera, supportsVendorAwb)
+                if (faceDetectMode != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) {
+                    it.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, faceDetectMode)
+                }
                 if (mode == CaptureMode.VIDEO) {
                     applyVideoTuning(it, videoFps, stabilizationEnabled)
                 } else {
@@ -545,6 +570,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val focusRect = meteringRectFor(tapX, tapY) ?: return@onCamera
 
         clearAfRevert()
+        setUserMetering(true)
         try {
             releaseAeLock(builder)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
@@ -564,6 +590,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                     builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
                     session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
                 } catch (_: Exception) { }
+                setUserMetering(false) // a face in view is metered on again from the next frame
             }
             afRevertRunnable = revert
             cameraHandler.postDelayed(revert, 3000L)
@@ -589,6 +616,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val focusRect = meteringRectFor(tapX, tapY) ?: return@withContext false
 
         clearAfRevert()
+        setUserMetering(true)
         try {
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
@@ -660,12 +688,14 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         } catch (e: Exception) {
             Log.e(TAG, "unlockFocus: ${e.message}")
         }
+        setUserMetering(false)
     }
 
     /** Manual focus distance in diopters (0 = infinity); negative reverts to continuous AF. Real hardware manual-focus control, not simulated. */
     override fun setFocusDistance(distance: Float) = onCamera {
         val session = captureSession ?: return@onCamera
         val builder = previewRequestBuilder ?: return@onCamera
+        setUserMetering(distance >= 0f)
         try {
             releaseAeLock(builder)
             if (distance < 0f) {
@@ -774,10 +804,45 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             postRawBoost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
         )
         latestPreview = meter
+        if (faceDetectMode != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) meterOnFaces(result)
         if (previewWaiters.isEmpty()) return
         val done = previewWaiters.filter { (matches, _) -> matches(meter) }
         previewWaiters.removeAll(done)
         done.forEach { (_, deferred) -> deferred.complete(meter) }
+    }
+
+    /**
+     * Face metering (plan PLAN_SKIN_AND_ZOOM S1.2): exposure and focus follow
+     * the largest face the camera reports, unless the user has tapped, locked
+     * or set manual focus. Camera thread only.
+     */
+    private fun meterOnFaces(result: TotalCaptureResult) {
+        if (userOwnsMetering) return
+        val faces = result.get(CaptureResult.STATISTICS_FACES).orEmpty().map { face ->
+            val b = face.bounds
+            FaceBox(b.left, b.top, b.right, b.bottom, face.score)
+        }
+        val decision = faceTracker.onFaces(faces, System.nanoTime() / 1_000_000)
+        if (decision == MeteringDecision.Keep) return
+        val session = captureSession ?: return
+        val builder = previewRequestBuilder ?: return
+        val regions = (decision as? MeteringDecision.Meter)?.region?.let { r ->
+            arrayOf(MeteringRectangle(r.left, r.top, r.width, r.height, MeteringRectangle.METERING_WEIGHT_MAX))
+        }
+        try {
+            builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions)
+            if (maxAfRegions > 0) builder.set(CaptureRequest.CONTROL_AF_REGIONS, regions)
+            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            Log.i(TAG, if (regions == null) "face metering: off" else "face metering: ${regions[0].rect}")
+        } catch (e: Exception) {
+            Log.w(TAG, "face metering: ${e.message}")
+        }
+    }
+
+    /** A tap, lock or manual focus takes the metering regions; [owns] = false hands them back to faces. */
+    private fun setUserMetering(owns: Boolean) {
+        userOwnsMetering = owns
+        faceTracker.reset()
     }
 
     /** The next preview meter (from now on) that [matches], or null after [timeoutMs]. Call on the camera thread. */
