@@ -364,15 +364,20 @@ fun CameraScreen(
             topBar(Modifier.fillMaxWidth())
         }
 
-        // Bottom panel: everything below the preview. Overlaps the preview (semi-transparent)
-        // when the screen is too short to fit both, and always in Video (taller preview).
+        // Bottom panel: everything below the preview. In Video it sits straight on the
+        // picture with no tint (owner, 2026-11-12); in the other modes it overlaps the
+        // preview, semi-transparent, only when the screen is too short to fit both.
         Column(
             modifier = Modifier
                 .offset(y = spec.controlsTop.dp)
                 .fillMaxWidth()
                 .height(maxHeight - spec.controlsTop.dp)
                 .background(
-                    if (spec.controlsTop < previewBottom) Color.Black.copy(alpha = CameraAlpha.muted) else CameraBackground
+                    when {
+                        isVideo -> Color.Transparent
+                        spec.controlsTop < previewBottom -> Color.Black.copy(alpha = CameraAlpha.muted)
+                        else -> CameraBackground
+                    }
                 )
                 .pointerInput(Unit) {}
                 .windowInsetsPadding(WindowInsets.navigationBars)
