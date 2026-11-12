@@ -17,6 +17,7 @@ import com.rrrcamera.app.data.repository.SettingsRepositoryImpl
 import com.rrrcamera.app.ml.DepthEstimator
 import com.rrrcamera.app.ml.SceneClassifier
 import com.rrrcamera.app.ml.SegmentationEngine
+import com.rrrcamera.app.ml.SkinSegmenter
 import com.rrrcamera.app.ml.SuperResEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,9 +94,12 @@ class AppContainer(context: Context) {
     private val lazySegmentation = lazy { SegmentationEngine(appContext, mlThreads) }
     private val lazyDepth = lazy { DepthEstimator(appContext, mlThreads) }
     private val lazyScene = lazy { SceneClassifier(appContext, mlThreads) }
+    // Skin and hair per pixel, only on shots with a face (plan PLAN_SKIN_AND_ZOOM S2).
+    private val lazySkin = lazy { SkinSegmenter(appContext, mlThreads) }
     val segmentationEngine by lazySegmentation
     val depthEstimator by lazyDepth
     val sceneClassifier by lazyScene
+    val skinSegmenter by lazySkin
 
     // Off (plan PLAN_SKIN_AND_ZOOM Z1.1): SuperResEngine works on a 400×300
     // copy of the whole photo and saves its 1600×1200 upscale, so zoomed
@@ -128,6 +132,7 @@ class AppContainer(context: Context) {
             if (lazySegmentation.isInitialized()) add { segmentationEngine.close() }
             if (lazyDepth.isInitialized()) add { depthEstimator.close() }
             if (lazyScene.isInitialized()) add { sceneClassifier.close() }
+            if (lazySkin.isInitialized()) add { skinSegmenter.close() }
             if (lazySuperRes.isInitialized()) superResEngine?.let { engine -> add { engine.close() } }
         }
         if (closers.isEmpty()) return

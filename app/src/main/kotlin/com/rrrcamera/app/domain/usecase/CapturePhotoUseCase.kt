@@ -9,6 +9,7 @@ import com.rrrcamera.app.data.model.CameraConfig
 import com.rrrcamera.app.data.model.Lens
 import com.rrrcamera.app.data.repository.CameraRepository
 import com.rrrcamera.app.data.repository.GalleryRepository
+import com.rrrcamera.app.ml.SkinSegmenter
 import com.rrrcamera.app.ml.SuperResEngine
 import com.rrrcamera.app.profiles.BaseFilter
 
@@ -25,7 +26,8 @@ import com.rrrcamera.app.profiles.BaseFilter
 class CapturePhotoUseCase(
     private val cameraRepository: CameraRepository,
     private val galleryRepository: GalleryRepository,
-    private val superResEngine: SuperResEngine?
+    private val superResEngine: SuperResEngine?,
+    private val skinSegmenter: SkinSegmenter? = null
 ) {
     /** Takes the frame; the returned shot processes and saves it. */
     suspend fun acquire(filter: BaseFilter?): PendingShot = shotFrom(cameraRepository.captureFrame(), filter)
@@ -40,8 +42,10 @@ class CapturePhotoUseCase(
         val config = cameraRepository.config.value
         val superRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
         val quality = config.jpegQuality
+        // Skin work only when the camera saw a face at the shutter (S2): no cost on other shots.
+        val skin = skinSegmenter.takeIf { cameraRepository.facesInView > 0 }
         return PendingShot {
-            CaptureOutcome(galleryRepository.saveDeveloped(displayName, jpeg, quality) { decoded -> develop(decoded, superRes, filter) })
+            CaptureOutcome(galleryRepository.saveDeveloped(displayName, jpeg, quality) { decoded -> develop(decoded, superRes, skin, filter, displayName) })
         }
     }
 
@@ -51,8 +55,14 @@ class CapturePhotoUseCase(
      * and brighter, with the same real detail (owner decision 2026-10-24,
      * kept over passthrough in Phase 4.3). A stage that fails is skipped.
      */
-    private suspend fun develop(decoded: Bitmap, superRes: SuperResEngine?, filter: BaseFilter?): Bitmap {
+    private suspend fun develop(decoded: Bitmap, superRes: SuperResEngine?, skin: SkinSegmenter?, filter: BaseFilter?, name: String): Bitmap {
         var photo = decoded
+        // S2: find the skin on the uncleaned frame. S3 will use the mask in
+        // the clean-up; until then it's logged and, in debug builds, saved
+        // as an overlay for checking by eye.
+        if (skin != null) {
+            stageOrNull("skin mask") { skin.segment(photo) }?.let { mask -> skin.saveDebugOverlay(photo, mask, name) }
+        }
         stageOrNull("clean") { CleanPhoto.apply(photo) }?.let { cleaned -> photo = replace(photo, cleaned) }
         if (superRes != null) {
             stageOrNull("super-res") { superRes.upscale(photo) }?.let { upscaled -> photo = replace(photo, upscaled) }

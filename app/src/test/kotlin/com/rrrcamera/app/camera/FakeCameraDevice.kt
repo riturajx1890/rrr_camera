@@ -80,6 +80,8 @@ class FakeCameraDevice : CameraDevicePort {
         return frames
     }
 
+    override var facesInView = 0
+
     /** Frames a bracket returns: 3, or 1 when no bracket fits. */
     var bracketFrames = 3
     override suspend fun captureBracket(ev: Float): List<ByteArray> {

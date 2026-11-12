@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         viewModelFactory {
             initializer {
                 with(container) {
-                    val capturePhotoUseCase = CapturePhotoUseCase(cameraRepository, galleryRepository, superResEngine)
+                    val capturePhotoUseCase = CapturePhotoUseCase(cameraRepository, galleryRepository, superResEngine, skinSegmenter)
                     val captureHdrUseCase = CaptureHdrUseCase(cameraRepository, galleryRepository)
                     CameraViewModel(
                         cameraRepository,

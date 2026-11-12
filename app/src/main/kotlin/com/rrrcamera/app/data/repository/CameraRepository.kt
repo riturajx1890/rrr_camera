@@ -41,6 +41,9 @@ interface CameraRepository {
      */
     suspend fun captureBurst(count: Int): List<ByteArray>
 
+    /** Confident faces the camera sees right now; read at the shutter to decide on skin processing. */
+    val facesInView: Int
+
     /** HDR: [under, normal, over] at ±[ev] stops, or one normal frame when no useful bracket fits. */
     suspend fun captureBracket(ev: Float): List<ByteArray>
 

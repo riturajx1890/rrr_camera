@@ -34,15 +34,17 @@ trained model). Tracked like the other plans: phases with exit gates, numbered s
 ### Phase S1 — Find faces (free, no model)
 - [~] S1.1 Turn on Camera2 face detection (`STATISTICS_FACE_DETECT_MODE`, SIMPLE or FULL where offered). Every phone that supports it reports face rectangles in each preview result, with no model and no cost.
 - [~] S1.2 Face metering: when a face is found and the user hasn't tapped, set AE/AF regions on the largest face. Backlit faces come out exposed.
-- [ ] S1.3 *(moved into S2, where it is first used)* Pass the face rectangles of the still into processing (for S2/S3). Fallback where the HAL has no face detection: a small face detector model on the still (MediaPipe Face Detector, ~1 MB).
+- [x] S1.3 *(done in S2: the face count at the shutter; face boxes not needed so far)* Pass the face rectangles of the still into processing (for S2/S3). Fallback where the HAL has no face detection: a small face detector model on the still (MediaPipe Face Detector, ~1 MB).
 
 *S1.1–S1.2 code done 2026-11-12:* FULL/SIMPLE face detection when the camera offers it and has AE regions; `FaceMeteringTracker` (largest face with score ≥ 50, padded 20 %, moves only past 15 % and at most every 300 ms, dropped after 500 ms unseen) sets AE and AF regions; a tap, lock or manual focus takes over and hands back. `FACE_METERING_ENABLED` in `CameraEngine` to compare without. JVM: `FaceMeteringTest` (8). **vivo check open:** `face metering:` log lines; a backlit face brighter than with it off.
 
 **Gate:** backlit face is visibly better exposed than today on the vivo; no change on scenes without faces.
 
 ### Phase S2 — Skin mask (ready-made model)
-- [ ] S2.1 MediaPipe **selfie multiclass** segmenter (256×256; classes: face skin, body skin, hair, clothes, background — Apache 2.0). Runs on the decoded still at low resolution; the mask is upsampled with edges guided by the photo.
-- [ ] S2.2 Only when S1 found a face (no cost on other shots).
+- [x] S2.1 MediaPipe **selfie multiclass** segmenter (256×256; classes: face skin, body skin, hair, clothes, background — Apache 2.0). Runs on the decoded still at low resolution; the mask is upsampled with edges guided by the photo.
+- [x] S2.2 Only when S1 found a face (no cost on other shots).
+
+*S2 done 2026-11-12:* `SkinSegmenter` (LiteRT, model from storage.googleapis.com/mediapipe-models, sha256 c6748b12…e0e0; its metadata: input mean/std 127.5 → −1..1; labels background, hair, body-skin, face-skin, clothes, others). `SkinMask` turns the 256×256×6 output into skin / face-skin / hair maps (softmax if needed; unit-tested, 4 cases). Runs in Photo only when the camera saw a face at the shutter (`facesInView`). Debug builds save an overlay to `cache/skin_debug/` (skin green, hair red). **vivo gate passed:** front camera selfie — face, neck, arms and chest green, hair red, white vest and background untouched; lips/beard to confirm at full resolution in S3. Note: the camera's own face detection needs a face turned roughly toward it (people looking down at a plate weren't found).
 
 **Gate:** mask covers face and arm skin, not hair, lips or background, on the S0 photos.
 

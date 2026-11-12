@@ -62,6 +62,9 @@ interface CameraDevicePort {
     suspend fun startVideoRecording(width: Int, height: Int, fps: Int, useH265: Boolean, stabilizationEnabled: Boolean, audioEnabled: Boolean)
     suspend fun stopVideoRecording(mode: CaptureMode, videoFps: Int, stabilizationEnabled: Boolean): RecordingResult
 
+    /** Confident faces the camera sees right now (its own face detection); 0 if it has none. */
+    val facesInView: Int
+
     val isRecording: StateFlow<Boolean>
     val recordingResults: StateFlow<RecordingEvent?>
     val disconnects: StateFlow<Int>

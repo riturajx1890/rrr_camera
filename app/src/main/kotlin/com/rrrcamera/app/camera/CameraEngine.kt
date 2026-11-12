@@ -162,6 +162,10 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
     private var faceTracker = FaceMeteringTracker(4000, 3000)
     // A tap, a lock or manual focus owns the metering regions; faces wait.
     private var userOwnsMetering = false
+
+    /** Confident faces in the latest preview frame; 0 when the camera can't detect faces. */
+    @Volatile override var facesInView: Int = 0
+        private set
     private var supportsVendorAwb: Boolean = false
     private var chosenPreviewWidth = DEFAULT_PREVIEW_WIDTH
     private var chosenPreviewHeight = DEFAULT_PREVIEW_HEIGHT
@@ -293,6 +297,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             }
             faceTracker = FaceMeteringTracker(sensorArraySize.width(), sensorArraySize.height())
             userOwnsMetering = false
+            facesInView = 0
 
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
@@ -817,11 +822,12 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
      * or set manual focus. Camera thread only.
      */
     private fun meterOnFaces(result: TotalCaptureResult) {
-        if (userOwnsMetering) return
         val faces = result.get(CaptureResult.STATISTICS_FACES).orEmpty().map { face ->
             val b = face.bounds
             FaceBox(b.left, b.top, b.right, b.bottom, face.score)
         }
+        facesInView = faces.count { it.score >= FaceMeteringTracker.MIN_SCORE }
+        if (userOwnsMetering) return
         val decision = faceTracker.onFaces(faces, System.nanoTime() / 1_000_000)
         if (decision == MeteringDecision.Keep) return
         val session = captureSession ?: return

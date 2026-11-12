@@ -177,6 +177,8 @@ class CameraRepositoryImpl(
         return cameraEngine.captureBurst(count)
     }
 
+    override val facesInView: Int get() = cameraEngine.facesInView
+
     override suspend fun captureBracket(ev: Float): List<ByteArray> {
         cameraEngine.setJpegLocation(if (saveLocation) location() else null)
         return cameraEngine.captureBracket(ev)
