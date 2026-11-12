@@ -49,9 +49,11 @@ trained model). Tracked like the other plans: phases with exit gates, numbered s
 **Gate:** mask covers face and arm skin, not hair, lips or background, on the S0 photos.
 
 ### Phase S3 — Skin rendering
-- [ ] S3.1 Skin-aware clean-up: inside the skin mask, a little more luma denoise and no sharpening of fine texture (no "crunchy" skin); pores kept above the threshold so it isn't plastic. Everywhere else unchanged.
-- [ ] S3.2 Skin colour: compare the skin's average hue with the natural skin range. Only when the whole photo has a colour cast (e.g. tungsten) is white balance nudged, using skin as the reference. Never lighten or change a person's skin tone itself.
-- [ ] S3.3 Face exposure in processing: a soft local lift on an under-exposed face (backlight), limited so it never looks like a spotlight.
+- [x] S3.1 Skin-aware clean-up: inside the skin mask, a little more luma denoise and no sharpening of fine texture (no "crunchy" skin); pores kept above the threshold so it isn't plastic. Everywhere else unchanged.
+- [~] S3.2 *(measured and logged only; correction waits for the S0 reference photos)* Skin colour: compare the skin's average hue with the natural skin range. Only when the whole photo has a colour cast (e.g. tungsten) is white balance nudged, using skin as the reference. Never lighten or change a person's skin tone itself.
+- [~] S3.3 *(code + JVM tests; backlit check on the phone open)* Face exposure in processing: a soft local lift on an under-exposed face (backlight), limited so it never looks like a spotlight.
+
+*S3 2026-11-12:* `SkinRendering` plans each photo from the mask and the 256×256 copy the model saw: skin is denoised at full guided-filter strength and keeps only 20 % of the sharpening; a face is lifted only when it is below 0.40 luma **and** 0.10 darker than the frame, with the curve y += k·y·(1−y), k ≤ 0.6, aimed at 0.45 (or the frame mean), on a softened face-skin map, with chroma scaled so the face doesn't wash out; skin Lab is logged. All inside CleanPhoto's strip pass (the mask is sampled per pixel, no full-size mask). JVM: `SkinRenderingTest` (7) — no skin ⇒ output identical to the plain clean-up; grainy skin smoother than the same grain outside it; backlit face brighter, background unchanged. **vivo (front camera, ISO 3200 room light):** skin step 0.4 s; forehead roughness 1.26 → 0.77 with eyes, brows, beard and lips still sharp, not plastic; no lift (face not backlit — correct); skin colour L 54, hue 62°, chroma 19 (slightly yellow-green under this light: the S3.2 job).
 
 **Gate:** by eye and by the S0 numbers, against stock: skin hue within ΔE ≈ 5 of stock or closer to neutral, no plastic look, faces not darker than stock.
 

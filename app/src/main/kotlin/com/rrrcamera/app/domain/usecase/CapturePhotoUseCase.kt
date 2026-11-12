@@ -57,13 +57,14 @@ class CapturePhotoUseCase(
      */
     private suspend fun develop(decoded: Bitmap, superRes: SuperResEngine?, skin: SkinSegmenter?, filter: BaseFilter?, name: String): Bitmap {
         var photo = decoded
-        // S2: find the skin on the uncleaned frame. S3 will use the mask in
-        // the clean-up; until then it's logged and, in debug builds, saved
-        // as an overlay for checking by eye.
-        if (skin != null) {
-            stageOrNull("skin mask") { skin.segment(photo) }?.let { mask -> skin.saveDebugOverlay(photo, mask, name) }
+        // S2/S3: find the skin on the uncleaned frame, then let the clean-up
+        // treat it gently (and lift a backlit face). Debug builds also save
+        // the mask as an overlay for checking by eye. If the model fails,
+        // the photo gets the plain clean-up.
+        val skinPlan = skin?.let { segmenter ->
+            stageOrNull("skin") { segmenter.analyse(photo) }?.also { plan -> segmenter.saveDebugOverlay(photo, plan.mask, name) }
         }
-        stageOrNull("clean") { CleanPhoto.apply(photo) }?.let { cleaned -> photo = replace(photo, cleaned) }
+        stageOrNull("clean") { CleanPhoto.apply(photo, skinPlan) }?.let { cleaned -> photo = replace(photo, cleaned) }
         if (superRes != null) {
             stageOrNull("super-res") { superRes.upscale(photo) }?.let { upscaled -> photo = replace(photo, upscaled) }
         }

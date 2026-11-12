@@ -59,9 +59,10 @@ internal data class CleanTuning(
  */
 object CleanPhoto {
 
-    suspend fun apply(photo: Bitmap): Bitmap = withContext(Dispatchers.Default) {
+    /** [skin]: how to treat skin in this photo (S3), or null for the plain clean-up. */
+    suspend fun apply(photo: Bitmap, skin: SkinRendering? = null): Bitmap = withContext(Dispatchers.Default) {
         val pixels = photo.readArgb()
-        val out = applyPixelsParallel(pixels, photo.width, photo.height)
+        val out = applyPixelsParallel(pixels, photo.width, photo.height, skin = skin)
         createArgbBitmap(out, photo.width, photo.height, photo.pixelSpace())
     }
 
@@ -78,11 +79,12 @@ object CleanPhoto {
         height: Int,
         stripRows: Int = STRIP_ROWS,
         tuning: CleanTuning = CleanTuning(),
-        threads: Int = MAX_THREADS
+        threads: Int = MAX_THREADS,
+        skin: SkinRendering? = null
     ): IntArray {
         val out = IntArray(pixels.size)
         forRowBands(height, stripRows, threads) { y0, y1 ->
-            processStrip(pixels, width, height, y0, y1, tuning).copyInto(out, y0 * width)
+            processStrip(pixels, width, height, y0, y1, tuning, skin).copyInto(out, y0 * width)
         }
         return out
     }
@@ -93,12 +95,12 @@ object CleanPhoto {
      * next strip has been read, so the next strip's top margin is still
      * unprocessed.
      */
-    internal fun applyPixels(pixels: IntArray, width: Int, height: Int, stripRows: Int = STRIP_ROWS, tuning: CleanTuning = CleanTuning()) {
+    internal fun applyPixels(pixels: IntArray, width: Int, height: Int, stripRows: Int = STRIP_ROWS, tuning: CleanTuning = CleanTuning(), skin: SkinRendering? = null) {
         var pending: Pair<Int, IntArray>? = null // (first row, processed rows) not yet written back
         var y0 = 0
         while (y0 < height) {
             val y1 = minOf(height, y0 + stripRows)
-            val out = processStrip(pixels, width, height, y0, y1, tuning)
+            val out = processStrip(pixels, width, height, y0, y1, tuning, skin)
             pending?.let { (row, data) -> data.copyInto(pixels, row * width) }
             pending = y0 to out
             y0 = y1
@@ -106,7 +108,7 @@ object CleanPhoto {
         pending?.let { (row, data) -> data.copyInto(pixels, row * width) }
     }
 
-    private fun processStrip(pixels: IntArray, width: Int, height: Int, y0: Int, y1: Int, t: CleanTuning): IntArray {
+    private fun processStrip(pixels: IntArray, width: Int, height: Int, y0: Int, y1: Int, t: CleanTuning, skin: SkinRendering?): IntArray {
         val top = maxOf(0, y0 - t.margin)
         val bottom = minOf(height, y1 + t.margin)
         val rows = bottom - top
@@ -132,9 +134,15 @@ object CleanPhoto {
         // Denoised luma, then a thresholded unsharp mask on it: detail below
         // the threshold (what's left of the grain) is faded out, real edges
         // get their crispness back.
+        // S3: skin weight per pixel of this strip (margins included), sampled
+        // from the small mask — no full-size mask is ever held.
+        val skinW = skin?.let { s -> FloatArray(n) { i -> s.skinAt(i % width, top + i / width, width, height) } }
+
         val denoised = FloatArray(n) { i ->
             val original = luma[i]
-            val strength = t.highlights + (t.shadows - t.highlights) * (1f - original).coerceIn(0f, 1f)
+            var strength = t.highlights + (t.shadows - t.highlights) * (1f - original).coerceIn(0f, 1f)
+            // Skin: at least the full guided-filter smoothing (no grain), still edge-preserving.
+            if (skinW != null) strength = maxOf(strength, SkinRendering.SKIN_DENOISE * skinW[i])
             original + (smoothLuma[i] - original) * strength
         }
         val blurred = if (t.sharpenAmount > 0f) boxBlur(denoised, width, rows, t.sharpenRadius) else denoised
@@ -148,11 +156,23 @@ object CleanPhoto {
                     val detail = yv - blurred[i]
                     val magnitude = kotlin.math.abs(detail)
                     val kept = if (magnitude >= t.sharpenThreshold) detail else detail * (magnitude / t.sharpenThreshold)
-                    yv += t.sharpenAmount * kept
+                    // Skin keeps most of its softness: crisp skin reads as grain.
+                    val amount = if (skinW != null) t.sharpenAmount * (1f - SkinRendering.SKIN_SHARPEN_CUT * skinW[i]) else t.sharpenAmount
+                    yv += amount * kept
+                }
+                var chromaScale = 1f
+                if (skin != null && skin.faceLift > 0f) {
+                    val w = skin.faceAt(x, y, width, height)
+                    if (w > 0f) {
+                        val before = yv
+                        yv += w * skin.faceLift * yv * (1f - yv)
+                        // Keep the face's colour as it brightens (luma alone would wash it out).
+                        if (before > 0.01f) chromaScale = (yv / before).coerceIn(1f, 1.5f)
+                    }
                 }
                 yv += t.lift * yv * (1f - yv)
-                val cbv = smoothCb[i]
-                val crv = smoothCr[i]
+                val cbv = smoothCb[i] * chromaScale
+                val crv = smoothCr[i] * chromaScale
                 val r = yv + 1.402f * crv
                 val g = yv - 0.344136f * cbv - 0.714136f * crv
                 val b = yv + 1.772f * cbv

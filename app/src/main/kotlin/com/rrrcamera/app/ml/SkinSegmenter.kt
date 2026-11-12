@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.util.Log
 import com.rrrcamera.app.camera.SkinMask
+import com.rrrcamera.app.camera.SkinRendering
 import com.rrrcamera.app.data.datasource.MlEngine
 import java.io.File
 import java.nio.ByteBuffer
@@ -34,18 +35,25 @@ class SkinSegmenter(context: Context, numThreads: Int) {
     private val model = ModelHost { MlEngine.loadInterpreter(appContext, MODEL_ASSET, numThreads) }
     private val debuggable = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    suspend fun segment(photo: Bitmap): SkinMask = withContext(Dispatchers.Default) {
+    /** The skin mask and how to render skin in [photo] (S3): face lift for a backlit face, skin colour for the log. */
+    suspend fun analyse(photo: Bitmap): SkinRendering = withContext(Dispatchers.Default) {
         val resized = Bitmap.createScaledBitmap(photo, INPUT_SIZE, INPUT_SIZE, true)
-        val input = toInputBuffer(resized)
+        val small = IntArray(INPUT_SIZE * INPUT_SIZE)
+        resized.getPixels(small, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
         if (resized !== photo) resized.recycle()
         val output = ByteBuffer.allocateDirect(INPUT_SIZE * INPUT_SIZE * SkinMask.CLASSES * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
-        model.lease { it.run(input, output) }
+        model.lease { it.run(toInputBuffer(small), output) }
         output.rewind()
         val values = FloatArray(INPUT_SIZE * INPUT_SIZE * SkinMask.CLASSES)
         output.asFloatBuffer().get(values)
-        SkinMask.fromModelOutput(values, INPUT_SIZE, INPUT_SIZE).also { mask ->
-            Log.i(TAG, "skin ${pct(mask.skinCoverage())}, hair ${pct(mask.hairCoverage())}, raw ${values.min()}..${values.max()}")
+        val mask = SkinMask.fromModelOutput(values, INPUT_SIZE, INPUT_SIZE)
+        SkinRendering.plan(mask, small).also { plan ->
+            val colour = plan.skinLab?.let { lab ->
+                val (hue, chroma) = SkinRendering.hueChroma(lab)
+                "L ${lab.first.toInt()} hue ${hue.toInt()}° chroma ${chroma.toInt()}"
+            } ?: "n/a"
+            Log.i(TAG, "skin ${pct(mask.skinCoverage())}, hair ${pct(mask.hairCoverage())}, face lift ${"%.2f".format(plan.faceLift)}, skin colour $colour")
         }
     }
 
@@ -78,10 +86,8 @@ class SkinSegmenter(context: Context, numThreads: Int) {
         overlay.recycle()
     }
 
-    private fun toInputBuffer(bitmap: Bitmap): ByteBuffer {
+    private fun toInputBuffer(pixels: IntArray): ByteBuffer {
         val buffer = ByteBuffer.allocateDirect(INPUT_SIZE * INPUT_SIZE * 3 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
-        val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
-        bitmap.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
         for (p in pixels) {
             buffer.putFloat((((p ushr 16) and 0xFF) - 127.5f) / 127.5f)
             buffer.putFloat((((p ushr 8) and 0xFF) - 127.5f) / 127.5f)
