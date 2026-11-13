@@ -19,12 +19,32 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val TAG = "CaptureCoordinator"
+private const val MB = 1024L * 1024L
 
-/** Shots taken but not yet saved; past this the shutter waits ("Processing…"). Phase 5 replaces it with a memory budget. */
-const val MAX_UNSAVED_SHOTS = 2
+/**
+ * A shot whose frames are taken. [heldBytes] is what its frames (the HAL
+ * JPEGs) hold while it waits; [process] decodes, develops and saves them.
+ */
+class Taken<R>(val heldBytes: Long, val process: suspend () -> R)
 
-/** A shot whose frames are taken: calling it processes and saves them, giving the shot's result. */
-typealias Unsaved<R> = suspend () -> R
+/**
+ * How much may wait to be processed before the shutter pauses (design doc 03
+ * §3.5, plan Phase 5.1). Shots are processed one at a time, so the processing
+ * peak is one shot's working set (each heavy stage checks the heap itself);
+ * what grows while the user keeps shooting is the frames waiting their turn.
+ * So the limit is in bytes: many quick photos (~4 MB each) fit, but not a
+ * pile of 12-frame Night bursts (~50 MB each). [maxShots] keeps the wait for
+ * the last one reasonable.
+ */
+data class QueueLimits(val maxBytes: Long, val maxShots: Int) {
+    companion object {
+        /** From the app's heap limit: 12 % of it for waiting frames, at least 16 MB, at most 96 MB. */
+        fun forHeap(maxHeapBytes: Long) = QueueLimits(
+            maxBytes = (maxHeapBytes * 12 / 100).coerceIn(16 * MB, 96 * MB),
+            maxShots = 6
+        )
+    }
+}
 
 /**
  * Runs every photo in two parts (design doc 03 §3.1, §3.5): **acquire**
@@ -43,23 +63,26 @@ typealias Unsaved<R> = suspend () -> R
  */
 class CaptureCoordinator<R>(
     private val scope: CoroutineScope,
-    private val processingDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val maxUnsaved: Int = MAX_UNSAVED_SHOTS
+    private val limits: QueueLimits = QueueLimits.forHeap(Runtime.getRuntime().maxMemory()),
+    private val processingDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
+    private data class Unsaved(val shots: Int = 0, val bytes: Long = 0L)
+
     private val _isAcquiring = MutableStateFlow(false)
     /** The camera is taking a shot's frames (timer countdown included). Flip, mode and gallery wait for it. */
     val isAcquiring: StateFlow<Boolean> = _isAcquiring.asStateFlow()
 
-    private val _unsaved = MutableStateFlow(0)
-    /** Shots taken but not saved yet: waiting for, or in, processing. */
-    val processingCount: StateFlow<Int> = _unsaved.asStateFlow()
+    private val unsaved = MutableStateFlow(Unsaved())
 
-    /** The shutter is usable: nothing is being taken, and the unsaved-shot limit isn't reached. */
-    val canShoot: StateFlow<Boolean> = combine(_isAcquiring, _unsaved) { acquiring, unsaved -> !acquiring && unsaved < maxUnsaved }
+    /** Shots taken but not saved yet: waiting for, or in, processing. */
+    val processingCount: StateFlow<Int> = unsaved.map { it.shots }.stateIn(scope, SharingStarted.Eagerly, 0)
+
+    /** The shutter is usable: nothing is being taken, and the waiting shots are within [limits]. */
+    val canShoot: StateFlow<Boolean> = combine(_isAcquiring, unsaved) { acquiring, waiting -> !acquiring && waiting.fits() }
         .stateIn(scope, SharingStarted.Eagerly, true)
 
     /** The shutter is blocked only because earlier shots are still being processed. */
-    val isWaitingForProcessing: StateFlow<Boolean> = combine(_isAcquiring, _unsaved) { acquiring, unsaved -> !acquiring && unsaved >= maxUnsaved }
+    val isWaitingForProcessing: StateFlow<Boolean> = combine(_isAcquiring, unsaved) { acquiring, waiting -> !acquiring && !waiting.fits() }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     private val _lastSaved = MutableStateFlow<SavedShot<R>?>(null)
@@ -75,26 +98,31 @@ class CaptureCoordinator<R>(
     private val processing = Mutex()
     private var seq = 0L
 
+    private fun Unsaved.fits() = shots < limits.maxShots && bytes < limits.maxBytes
+
     /**
      * Starts a shot named [name] (for logs). Returns false, and does nothing,
      * when the shutter isn't usable ([canShoot]). [acquire] takes the frames
      * (and runs any timer first); a failure there or in processing ends in
      * [failure], never in a stuck shutter.
      */
-    fun submit(name: String, acquire: suspend () -> Unsaved<R>): Boolean {
+    fun submit(name: String, acquire: suspend () -> Taken<R>): Boolean {
         if (!canShoot.value) return false
         _isAcquiring.value = true
-        _unsaved.update { it + 1 }
+        unsaved.update { it.copy(shots = it.shots + 1) }
         scope.launch {
             val pressedAt = System.nanoTime()
             val shot = try {
-                acquire().also { Log.i(TAG, "$name: frames taken in ${msSince(pressedAt)} ms") }
+                CaptureTrace.section("$name:take") { acquire() }.also { taken ->
+                    unsaved.update { it.copy(bytes = it.bytes + taken.heldBytes) }
+                    Log.i(TAG, "$name: frames taken in ${msSince(pressedAt)} ms (${taken.heldBytes / 1024} KB; waiting ${unsaved.value.bytes / MB} MB)")
+                }
             } catch (e: CancellationException) {
-                _unsaved.update { it - 1 }
+                unsaved.update { it.copy(shots = it.shots - 1) }
                 throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "$name: taking the frames failed", e)
-                _unsaved.update { it - 1 }
+                unsaved.update { it.copy(shots = it.shots - 1) }
                 _failure.value = ShotFailure(name, e)
                 null
             } finally {
@@ -105,11 +133,11 @@ class CaptureCoordinator<R>(
         return true
     }
 
-    private suspend fun process(name: String, shot: Unsaved<R>, pressedAt: Long) {
+    private suspend fun process(name: String, shot: Taken<R>, pressedAt: Long) {
         try {
             val outcome = processing.withLock {
                 val startedAt = System.nanoTime()
-                withContext(processingDispatcher) { shot() }.also {
+                CaptureTrace.section("$name:process") { withContext(processingDispatcher) { shot.process() } }.also {
                     Log.i(TAG, "$name: processed in ${msSince(startedAt)} ms, saved ${msSince(pressedAt)} ms after the shutter")
                 }
             }
@@ -120,7 +148,7 @@ class CaptureCoordinator<R>(
             Log.e(TAG, "$name: processing failed", e)
             _failure.value = ShotFailure(name, e)
         } finally {
-            _unsaved.update { it - 1 }
+            unsaved.update { Unsaved(it.shots - 1, it.bytes - shot.heldBytes) }
         }
     }
 

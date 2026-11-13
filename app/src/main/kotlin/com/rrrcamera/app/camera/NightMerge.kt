@@ -215,6 +215,97 @@ object NightMerge {
         return out
     }
 
+    // ── Tiled merge (plan Phase 5.2) ────────────────────────────────────
+    // The same alignment and median as above, but band by band: each frame
+    // only ever has a few hundred rows in memory, so a low-RAM phone merges
+    // every frame of the burst instead of trimming it (TiledNightMerge).
+
+    /** Proxy downsample factor the tiled merge decodes its alignment proxies at. */
+    const val PROXY_FACTOR = ALIGN_DOWNSAMPLE
+
+    /** One frame's rows for a band: [pixels] holds rows [firstRow, firstRow + rows) at full width; aligned(x, y) = frame(x + dx, y + dy). */
+    internal class BandSource(val pixels: IntArray, val firstRow: Int, val dx: Int, val dy: Int)
+
+    /** The source rows a frame shifted by [dy] needs for output rows [y0, y1), edge-clamped. */
+    internal fun sourceRows(y0: Int, y1: Int, dy: Int, height: Int): IntRange =
+        (y0 + dy).coerceIn(0, height - 1)..(y1 - 1 + dy).coerceIn(0, height - 1)
+
+    /**
+     * Median of the aligned frames for rows [y0, y1) into [out] (full frame
+     * layout). Identical to shifting each frame ([shiftPixelsInPlace]) and
+     * running [medianMerge], without the full-frame arrays.
+     */
+    internal fun mergeBand(sources: List<BandSource>, width: Int, height: Int, y0: Int, y1: Int, out: IntArray) {
+        val n = sources.size
+        val rBuf = IntArray(n)
+        val gBuf = IntArray(n)
+        val bBuf = IntArray(n)
+        for (y in y0 until y1) {
+            for (x in 0 until width) {
+                var alpha = 0xFF
+                for (f in 0 until n) {
+                    val s = sources[f]
+                    val sy = (y + s.dy).coerceIn(0, height - 1) - s.firstRow
+                    val sx = (x + s.dx).coerceIn(0, width - 1)
+                    val p = s.pixels[sy * width + sx]
+                    if (f == 0) alpha = (p ushr 24) and 0xFF
+                    rBuf[f] = (p ushr 16) and 0xFF
+                    gBuf[f] = (p ushr 8) and 0xFF
+                    bBuf[f] = p and 0xFF
+                }
+                rBuf.sort()
+                gBuf.sort()
+                bBuf.sort()
+                out[y * width + x] = (alpha shl 24) or (median(rBuf) shl 16) or (median(gBuf) shl 8) or median(bBuf)
+            }
+        }
+    }
+
+    /** Luma of packed ARGB pixels, for the alignment proxies. */
+    internal fun lumaOf(pixels: IntArray): FloatArray = FloatArray(pixels.size) { i ->
+        val p = pixels[i]
+        0.2126f * ((p ushr 16) and 0xFF) + 0.7152f * ((p ushr 8) and 0xFF) + 0.0722f * (p and 0xFF)
+    }
+
+    /** Best shift of [candidate] onto [reference] (both [width]×[height] proxies), in proxy pixels; (0, 0) when too small to search. */
+    internal fun proxyShift(reference: FloatArray, candidate: FloatArray, width: Int, height: Int): Pair<Int, Int> =
+        if (width < ALIGN_SEARCH_RADIUS * 2 + 1 || height < ALIGN_SEARCH_RADIUS * 2 + 1) 0 to 0
+        else bestShift(reference, candidate, width, height)
+
+    /** [src] ([width]×[height]) turned clockwise by [degrees] (0, 90, 180, 270). */
+    internal fun rotateArgb(src: IntArray, width: Int, height: Int, degrees: Int): IntArray = when (degrees) {
+        90 -> IntArray(src.size) { i -> val x = i % height; val y = i / height; src[(height - 1 - x) * width + y] }
+        180 -> IntArray(src.size) { i -> src[src.size - 1 - i] }
+        270 -> IntArray(src.size) { i -> val x = i % height; val y = i / height; src[x * width + (width - 1 - y)] }
+        else -> src
+    }
+
+    /**
+     * The rectangle of the stored (not yet rotated) [storedWidth]×[storedHeight]
+     * JPEG that holds upright rows [y0, y1) once turned clockwise by [degrees].
+     * As (left, top, right, bottom).
+     */
+    internal fun storedRectForRows(y0: Int, y1: Int, storedWidth: Int, storedHeight: Int, degrees: Int): IntArray = when (degrees) {
+        90 -> intArrayOf(y0, 0, y1, storedHeight)
+        180 -> intArrayOf(0, storedHeight - y1, storedWidth, storedHeight - y0)
+        270 -> intArrayOf(storedWidth - y1, 0, storedWidth - y0, storedHeight)
+        else -> intArrayOf(0, y0, storedWidth, y1)
+    }
+
+    /**
+     * Rows per band so that [frames] frames' band buffers fit in
+     * [budgetBytes]: each frame holds its rows (plus [maxShiftRows] for
+     * alignment) about three times while a band is read (region bitmap,
+     * array, rotated copy). At least [MIN_BAND_ROWS], at most [height].
+     */
+    internal fun bandRowsFor(budgetBytes: Long, frames: Int, width: Int, height: Int, maxShiftRows: Int): Int {
+        val perRow = frames.toLong() * width * 4L * 3L
+        val rows = (budgetBytes / perRow.coerceAtLeast(1L) - maxShiftRows).coerceIn(MIN_BAND_ROWS.toLong(), height.toLong())
+        return rows.toInt()
+    }
+
+    private const val MIN_BAND_ROWS = 32
+
     private fun median(sorted: IntArray): Int {
         val mid = sorted.size / 2
         return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2 else sorted[mid]

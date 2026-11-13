@@ -273,10 +273,26 @@ engine" gate is already true by accident (see evidence); the container makes it 
 ### Phase 5 — Resource-aware processing + measurement (doc 03 §3.3, §3.5; doc 01 §1)
 **Exit gate:** doc 04 §6 matrix rows Memory, ML lifecycle, Image quality, Performance pass on the vivo phone + one LOW device.
 
-- [ ] 5.1 Weighted memory permits per recipe (doc 03 §3.5).
-- [ ] 5.2 Tiled Night merge, validated against full-frame on synthetic + real captures before it replaces the current merge.
-- [ ] 5.3 SuperRes on the native-resolution crop, benchmarked against Lanczos; gate stays configurable.
-- [ ] 5.4 Macrobenchmark + trace markers for the doc 01 §1 goals (p50/p90 per tier).
+- [x] 5.1 Weighted memory permits per recipe (doc 03 §3.5). Built 2026-11-13, not yet checked on a device. The shutter now pauses on the **bytes** of frames waiting (12 % of the heap limit, 16–96 MB; at most 6 shots), not on "2 unsaved shots". Each `PendingShot` declares what its HAL JPEGs hold. Many quick photos (~4 MB each) fit; a second 12-frame Night burst waits. Heavy stages (`clean`, `HDR fuse`) check the free heap first and are skipped instead of running into an OutOfMemoryError (`stageOrNull(needsBytes)`); the Night merge uses the same `freeHeapBytes()`. `CaptureCoordinatorTest` +3.
+- [x] 5.2 Tiled Night merge (`TiledNightMerge`), built 2026-11-13. It doesn't replace the full-frame merge. It runs only when the full frames don't fit (before, the burst was trimmed to what fit), or when `NIGHT_ALWAYS_TILED` forces it for a side-by-side check. How it works:
+  - Shifts come from 1/8-size decodes.
+  - Each band of rows is decoded per frame with `BitmapRegionDecoder`, from the stored JPEG rectangle that becomes those rows after the EXIF rotation, so the frame is never rotated whole.
+  - The band memory follows the free heap (`bandRowsFor`, at least 32 rows).
+  - **Synthetic check:** `NightMergeTest` shows the band median equals the full-frame shift + median exactly, for any band height, and that the rotation/rectangle mapping is exact for 0/90/180/270°.
+  - **Open (device):** the same burst through both paths on the vivo (`NIGHT_ALWAYS_TILED = true`), compared by eye and timed.
+- [x] 5.3 Native-resolution super-res (`SuperResEngine.upscaleNative`), built 2026-11-13; the gate stays off (`SUPER_RES_ENABLED`). How it works:
+  - The zoomed crop is shrunk back to its real sensor pixels.
+  - ESRGAN upscales it 4× in overlapping 50-px tiles (each tile's 4-px border is dropped, so no seams), and each tile is drawn straight into a full-size output, so no 4× image is held.
+  - More than 600 tiles: the stage is skipped.
+  - It also runs after the multi-frame zoom merge when enabled.
+  - **Baseline:** `Lanczos` (Lanczos-3, pure, `LanczosTest`). Debug builds save ESRGAN and Lanczos centre crops of the same native crop to `cache/superres_debug/` and log both timings.
+  - The old 400×300-proxy `upscale` is removed.
+  - **Open (device):** turn the gate on in a debug build, shoot at ≥ 2.5× digital zoom, and compare the crops and timings.
+- [x] 5.4 Trace markers (`CaptureTrace`): `rrr:<shot>:take`, `rrr:<shot>:process` and `rrr:stage:<name>` async slices, visible in a Perfetto / Studio system trace. **Macrobenchmark module** `:benchmark`:
+  - Tests: `CaptureBenchmark` startup, photo ×3 and night, reporting p50/p90 of those slices plus peak memory.
+  - Drives the release-built `profile` app (now `<profileable>`); the shutter got a content description for UiAutomator.
+  - Run: `./gradlew :benchmark:connectedProfileAndroidTest`.
+  - **Open (device):** the runs on the vivo plus a low-RAM emulator, i.e. the Phase 5 exit gate.
 
 ### Production risks (Phase 1)
 - The camera engine's threading changes touch every camera call. Risk: a deadlock or a call that silently does nothing. Mitigation: one mutex only for lifecycle calls (never taken inside a camera callback), controls posted to the handler, device checks below.

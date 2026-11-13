@@ -33,15 +33,15 @@ class CaptureHdrUseCase(
 
         if (frames.size < 3) {
             val normal = frames.first()
-            return PendingShot { CaptureOutcome(galleryRepository.saveWithLook(displayName, normal, filter, quality)) }
+            return PendingShot(normal.size.toLong()) { CaptureOutcome(galleryRepository.saveWithLook(displayName, normal, filter, quality)) }
         }
         val (underJpeg, normalJpeg, overJpeg) = frames
 
-        return PendingShot {
+        return PendingShot(heldBytes(frames)) {
             // If decoding or fusing fails (an OutOfMemoryError holding 3
             // full-resolution frames at once was a real cause on-device), the
             // normal frame is saved — better than losing the shot.
-            val fused = stageOrNull("HDR fuse") {
+            val fused = stageOrNull("HDR fuse", needsBytes = HDR_FUSE_BYTES_PER_PIXEL * jpegPixels(normalJpeg)) {
                 val decoded = listOf(underJpeg, normalJpeg, overJpeg).map { decodeFrame(it) }
                 try {
                     HdrMerge.fuse(decoded)

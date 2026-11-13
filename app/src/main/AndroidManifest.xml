@@ -53,6 +53,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.RRRCamera">
 
+        <!-- Lets Macrobenchmark and system traces profile the release-built "profile" app (plan Phase 5.4). -->
+        <profileable
+            android:shell="true"
+            tools:targetApi="29" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -38,6 +38,25 @@ class VideoOptionsTest {
     }
 
     @Test
+    fun `60 fps through the high-speed session where the normal one stops at 30 (the vivo)`() {
+        // vivo V2548 camera 0: normal AE ranges top out at 30; high-speed 1080p lists 30–120, 60–120, 120, 30–240, 60–240, 240.
+        val vivoHighSpeed = listOf(30..120, 60..120, 120..120, 30..240, 60..240, 240..240)
+        val options = VideoOptions.probe(
+            listOf(fhd, qhd, uhd), listOf(8..15, 10..15, 15..15, 24..24, 8..30, 30..30), { thirty }, { _, _, _ -> true },
+            highSpeedRanges = { if (it == fhd) vivoHighSpeed else emptyList() }
+        )
+        assertEquals(mapOf(VideoQuality.FHD to listOf(30, 60), VideoQuality.QHD to listOf(30), VideoQuality.UHD to listOf(30)), options)
+    }
+
+    @Test
+    fun `the high-speed range never lets the sensor fall below the chosen rate`() {
+        val vivo = listOf(30..120, 60..120, 120..120, 30..240, 60..240, 240..240)
+        assertEquals(60..120, VideoOptions.highSpeedRange(60, vivo))
+        assertEquals(60..60, VideoOptions.highSpeedRange(60, vivo + listOf(60..60)))
+        assertEquals(null, VideoOptions.highSpeedRange(60, listOf(30..120, 120..120)))
+    }
+
+    @Test
     fun `a resolution no encoder can record at any rate is dropped`() {
         val options = VideoOptions.probe(listOf(fhd, uhd), listOf(30..30), { thirty }, { w, _, _ -> w != 3840 })
         assertEquals(setOf(VideoQuality.FHD), options.keys)

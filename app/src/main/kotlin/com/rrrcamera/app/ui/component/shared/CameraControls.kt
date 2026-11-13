@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.rrrcamera.app.ui.theme.CameraAccent
 import com.rrrcamera.app.ui.theme.CameraAccentDim
@@ -123,7 +125,9 @@ fun StillShutter(
             .size(CameraSize.shutter)
             .clip(CircleShape)
             .border(width = CameraSize.shutterRing, color = if (isCapturing) CameraAccentDim else CameraAccent, shape = CircleShape)
-            .clickable(enabled = !isCapturing, role = Role.Button, onClickLabel = contentDescription, onClick = onCapture),
+            .clickable(enabled = !isCapturing, role = Role.Button, onClickLabel = contentDescription, onClick = onCapture)
+            // Found by accessibility services and the capture benchmark (UiAutomator By.desc).
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
         Box(

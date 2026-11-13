@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraExtensionSession
 import android.hardware.camera2.CameraManager
@@ -22,6 +23,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ExtensionSessionConfiguration
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
+import com.rrrcamera.app.core.utils.DeviceCameraCache
 import android.location.Location
 import android.media.ImageReader
 import android.os.Build
@@ -490,7 +492,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                         captureSession = session
                         try {
-                            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+                            session.repeatPreview(builder.build(), previewResults, cameraHandler)
                             val range = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                             val step = characteristics?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
                             onResult(
@@ -550,7 +552,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             } else {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
             }
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setZoomRatio: ${e.message}")
         }
@@ -592,10 +594,10 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            session.capture(builder.build(), null, cameraHandler)
+            session.captureOnce(builder.build())
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
 
             val revert = Runnable {
                 try {
@@ -603,7 +605,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                     builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
                     builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
                     builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-                    session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+                    session.repeatPreview(builder.build(), previewResults, cameraHandler)
                 } catch (_: Exception) { }
                 setUserMetering(false) // a face in view is metered on again from the next frame
             }
@@ -638,11 +640,11 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(focusRect))
             builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            session.capture(builder.build(), null, cameraHandler)
+            session.captureOnce(builder.build())
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             val token = aeLockToken.incrementAndGet()
-            session.setRepeatingRequest(
+            session.repeatPreview(
                 builder.build(),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
@@ -674,7 +676,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val builder = previewRequestBuilder ?: return
         try {
             builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "applyPendingAeLock: ${e.message}")
         }
@@ -694,12 +696,12 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             releaseAeLock(builder)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
-            session.capture(builder.build(), null, cameraHandler)
+            session.captureOnce(builder.build())
 
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "unlockFocus: ${e.message}")
         }
@@ -720,7 +722,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
             }
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFocusDistance: ${e.message}")
         }
@@ -770,7 +772,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             } else {
                 IspTuning.applyToPreview(builder, flashMode, isFrontCamera, supportsVendorAwb)
             }
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setFlashMode: ${e.message}")
         }
@@ -792,7 +794,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val builder = previewRequestBuilder ?: return currentExposureCompensation
         try {
             builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "setExposureCompensation: ${e.message}")
         }
@@ -852,7 +854,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         try {
             builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions)
             if (maxAfRegions > 0) builder.set(CaptureRequest.CONTROL_AF_REGIONS, regions)
-            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+            session.repeatPreview(builder.build(), previewResults, cameraHandler)
             Log.i(TAG, if (regions == null) "face metering: off" else "face metering: ${regions[0].rect}")
         } catch (e: Exception) {
             Log.w(TAG, "face metering: ${e.message}")
@@ -1198,7 +1200,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         runCatching { session.abortCaptures() }
             .onFailure { Log.w(TAG, "abortCaptures: ${it.message}") }
         previewRequestBuilder?.let { builder ->
-            runCatching { session.setRepeatingRequest(builder.build(), previewResults, cameraHandler) }
+            runCatching { session.repeatPreview(builder.build(), previewResults, cameraHandler) }
                 .onFailure { Log.w(TAG, "restart preview after abort: ${it.message}") }
         }
     }
@@ -1238,10 +1240,21 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                 val previewSurfaceRef = previewSurface ?: error("Preview surface not ready")
                 val myGeneration = openGeneration.get()
                 val (actualW, actualH) = bestVideoSize(width, height)
-                val videoSurface = videoRecorder.prepare(actualW, actualH, fps, useH265, audioEnabled)
+                val highSpeed = highSpeedRangeFor(actualW, actualH, fps)
+                val bootTimeClock = characteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                    CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+                val videoSurface = videoRecorder.prepare(
+                    actualW, actualH, fps, useH265, audioEnabled,
+                    capEncoderFps = highSpeed != null, bootTimeClock = bootTimeClock
+                )
+                if (highSpeed != null) Log.i(TAG, "recording ${actualW}x$actualH@$fps through the high-speed session, sensor $highSpeed")
 
                 try {
-                    beginRecordingSession(device, reader, previewSurfaceRef, videoSurface, fps, stabilizationEnabled, myGeneration)
+                    if (highSpeed != null) {
+                        beginHighSpeedRecordingSession(device, previewSurfaceRef, videoSurface, actualW, actualH, highSpeed, myGeneration)
+                    } else {
+                        beginRecordingSession(device, reader, previewSurfaceRef, videoSurface, fps, stabilizationEnabled, myGeneration)
+                    }
                     _isRecording.value = true
                 } catch (e: Throwable) {
                     // Before, a failed start left a prepared recorder and its
@@ -1301,7 +1314,7 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
                         }
                         captureSession = session
                         try {
-                            session.setRepeatingRequest(builder.build(), previewResults, cameraHandler)
+                            session.repeatPreview(builder.build(), previewResults, cameraHandler)
                             videoRecorder.start()
                             if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
                         } catch (e: Exception) {
@@ -1317,6 +1330,107 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
             )
         } catch (e: Exception) {
             if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+        }
+    }
+
+    /**
+     * The high-speed AE range to record [fps] at [width]x[height] with, or
+     * null when the normal session can do it (or nothing can). Phones like
+     * the vivo list 60 fps only for high-speed sessions (plan PLAN_VIDEO V2.1).
+     */
+    private fun highSpeedRangeFor(width: Int, height: Int, fps: Int): Range<Int>? {
+        val chars = characteristics ?: return null
+        val normal = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
+        if (normal.any { fps in it.lower..it.upper }) return null
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+        val ranges = DeviceCameraCache.highSpeedRanges(map, PixelSize(width, height))
+        return VideoOptions.highSpeedRange(fps, ranges)?.let { Range(it.first, it.last) }
+    }
+
+    /**
+     * A constrained high-speed session: only the preview and the encoder, both
+     * at the video size (the session's rule), no still reader. Requests go out
+     * through [repeatPreview], which turns them into high-speed bursts.
+     */
+    private suspend fun beginHighSpeedRecordingSession(
+        device: CameraDevice,
+        previewSurfaceRef: Surface,
+        videoSurface: Surface,
+        width: Int,
+        height: Int,
+        fpsRange: Range<Int>,
+        myGeneration: Int
+    ) = suspendCancellableCoroutine<Unit> { continuation ->
+        try {
+            captureSession?.close()
+            captureSession = null
+            previewTexture?.setDefaultBufferSize(width, height)
+
+            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(previewSurfaceRef)
+                addTarget(videoSurface)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureCompensation)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                if (usesZoomRatio()) {
+                    set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoomRatio)
+                    set(CaptureRequest.SCALER_CROP_REGION, sensorArraySize)
+                } else {
+                    set(CaptureRequest.SCALER_CROP_REGION, cropRegionForZoom(currentZoomRatio.coerceAtLeast(1f)))
+                }
+            }
+            previewRequestBuilder = builder
+
+            @Suppress("DEPRECATION")
+            device.createConstrainedHighSpeedCaptureSession(
+                listOf(previewSurfaceRef, videoSurface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        if (myGeneration != openGeneration.get()) {
+                            session.close()
+                            if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("Camera closed while starting recording")))
+                            return
+                        }
+                        captureSession = session
+                        try {
+                            session.repeatPreview(builder.build(), previewResults, cameraHandler)
+                            videoRecorder.start()
+                            if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+                        } catch (e: Exception) {
+                            if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+                        }
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException("High-speed video session configuration failed")))
+                    }
+                },
+                cameraHandler
+            )
+        } catch (e: Exception) {
+            if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+        }
+    }
+
+    /** A repeating request; a high-speed session needs it as a burst of high-speed requests. */
+    private fun CameraCaptureSession.repeatPreview(
+        request: CaptureRequest,
+        callback: CameraCaptureSession.CaptureCallback?,
+        handler: android.os.Handler?
+    ) {
+        if (this is CameraConstrainedHighSpeedCaptureSession) {
+            setRepeatingBurst(createHighSpeedRequestList(request), callback, handler)
+        } else {
+            setRepeatingRequest(request, callback, handler)
+        }
+    }
+
+    /** A one-off request (AF trigger); a high-speed session needs it as a burst too. */
+    private fun CameraCaptureSession.captureOnce(request: CaptureRequest) {
+        if (this is CameraConstrainedHighSpeedCaptureSession) {
+            captureBurst(createHighSpeedRequestList(request), null, cameraHandler)
+        } else {
+            capture(request, null, cameraHandler)
         }
     }
 
@@ -1357,6 +1471,8 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
         val surface = previewSurface ?: return
         val reader = imageReader ?: return
         val myGeneration = openGeneration.get()
+        // A high-speed recording resized the preview buffers to the video size.
+        previewTexture?.setDefaultBufferSize(chosenPreviewWidth, chosenPreviewHeight)
         suspendCancellableCoroutine<Unit> { continuation ->
             beginPreviewSession(device, surface, reader, mode, videoFps, stabilizationEnabled, myGeneration) { result ->
                 if (continuation.isActive) {
@@ -1548,6 +1664,20 @@ class CameraEngine(private val context: Context) : CameraDevicePort {
  */
 fun decodeUprightJpeg(bytes: ByteArray): Bitmap? {
     val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val rotationDegrees = uprightRotation(bytes, raw.width, raw.height)
+    if (rotationDegrees == 0) return raw
+    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    if (rotated !== raw) raw.recycle()
+    return rotated
+}
+
+/**
+ * Clockwise degrees that turn the stored [width]×[height] pixels of [bytes]
+ * upright — what [decodeUprightJpeg] applies; the tiled Night merge applies
+ * it band by band instead.
+ */
+fun uprightRotation(bytes: ByteArray, width: Int, height: Int): Int {
     val orientation = ExifInterface(ByteArrayInputStream(bytes))
         .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     val tagged = when (orientation) {
@@ -1556,12 +1686,7 @@ fun decodeUprightJpeg(bytes: ByteArray): Bitmap? {
         ExifInterface.ORIENTATION_ROTATE_270 -> 270
         else -> 0
     }
-    val rotationDegrees = CaptureRules.rotationToApply(tagged, raw.width, raw.height)
-    if (rotationDegrees == 0) return raw
-    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-    if (rotated !== raw) raw.recycle()
-    return rotated
+    return CaptureRules.rotationToApply(tagged, width, height)
 }
 
 /** The HAL rejected a session's stream combination (onConfigureFailed) — the one failure a smaller still size can fix. */

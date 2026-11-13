@@ -105,8 +105,7 @@ class CameraViewModel(
         val delaySeconds = settings.value.timerSeconds
         val accepted = captureCoordinator.submit(name) {
             if (delaySeconds > 0) delay(delaySeconds * 1000L)
-            val shot = acquire()
-            shot::process
+            acquire()
         }
         if (!accepted) Log.d(TAG, "$name: shutter busy, ignored")
     }

@@ -38,7 +38,7 @@ class CapturePortraitUseCase(
         val displayName = "RRR_PORTRAIT_${System.currentTimeMillis()}"
         val quality = cameraRepository.config.value.jpegQuality
         val jpeg = cameraRepository.captureFrame()
-        return PendingShot {
+        return PendingShot(jpeg.size.toLong()) {
             var depthPreview: Bitmap? = null
             val photo = galleryRepository.saveDeveloped(displayName, jpeg, quality) { original ->
                 // If a model or the blur fails (OOM included), the plain photo is

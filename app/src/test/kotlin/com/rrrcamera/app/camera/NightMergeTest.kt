@@ -167,6 +167,97 @@ class NightMergeTest {
         assertArrayEquals(whole, banded)
     }
 
+    // ── Tiled merge (plan Phase 5.2) ────────────────────────────────────
+
+    @Test
+    fun `the band merge matches the full-frame shift and median exactly`() {
+        val width = 37
+        val height = 29
+        val random = java.util.Random(7)
+        val frames = List(5) { IntArray(width * height) { argb(random.nextInt(256), random.nextInt(256), random.nextInt(256)) } }
+        val shifts = listOf(0 to 0, 3 to -2, -4 to 5, 1 to 1, -2 to -6)
+
+        val expected = frames.map { it.copyOf() }.also { copies ->
+            copies.forEachIndexed { i, pixels -> NightMerge.shiftPixelsInPlace(pixels, width, height, shifts[i].first, shifts[i].second) }
+        }.let { NightMerge.medianMerge(it, width, height) }
+
+        val out = IntArray(width * height)
+        for (bandRows in listOf(1, 4, 7, height)) {
+            out.fill(0)
+            var y0 = 0
+            while (y0 < height) {
+                val y1 = minOf(height, y0 + bandRows)
+                val sources = frames.mapIndexed { i, pixels ->
+                    val (dx, dy) = shifts[i]
+                    val rows = NightMerge.sourceRows(y0, y1, dy, height)
+                    val band = pixels.copyOfRange(rows.first * width, (rows.last + 1) * width)
+                    NightMerge.BandSource(band, rows.first, dx, dy)
+                }
+                NightMerge.mergeBand(sources, width, height, y0, y1, out)
+                y0 = y1
+            }
+            assertArrayEquals("bands of $bandRows rows", expected, out)
+        }
+    }
+
+    @Test
+    fun `rotating clockwise matches the upright mapping and four turns are the identity`() {
+        val w = 3
+        val h = 2
+        val src = IntArray(w * h) { it } // stored: 0 1 2 / 3 4 5
+        assertArrayEquals(intArrayOf(3, 0, 4, 1, 5, 2), NightMerge.rotateArgb(src, w, h, 90))
+        assertArrayEquals(intArrayOf(5, 4, 3, 2, 1, 0), NightMerge.rotateArgb(src, w, h, 180))
+        assertArrayEquals(intArrayOf(2, 5, 1, 4, 0, 3), NightMerge.rotateArgb(src, w, h, 270))
+        val once = NightMerge.rotateArgb(src, w, h, 90)
+        val twice = NightMerge.rotateArgb(once, h, w, 90)
+        val thrice = NightMerge.rotateArgb(twice, w, h, 90)
+        assertArrayEquals(src, NightMerge.rotateArgb(thrice, h, w, 90))
+    }
+
+    @Test
+    fun `a band read from its stored rectangle and turned equals those rows of the upright frame`() {
+        val sw = 6
+        val sh = 4
+        val stored = IntArray(sw * sh) { it * 3 + 1 }
+        for (degrees in listOf(0, 90, 180, 270)) {
+            val turned = degrees == 90 || degrees == 270
+            val uw = if (turned) sh else sw
+            val uh = if (turned) sw else sh
+            val upright = NightMerge.rotateArgb(stored, sw, sh, degrees)
+            for (y0 in 0 until uh) for (y1 in y0 + 1..uh) {
+                val (l, t, r, b) = NightMerge.storedRectForRows(y0, y1, sw, sh, degrees).toList()
+                val region = IntArray((r - l) * (b - t)) { i -> stored[(t + i / (r - l)) * sw + l + i % (r - l)] }
+                val band = NightMerge.rotateArgb(region, r - l, b - t, degrees)
+                assertArrayEquals("$degrees° rows $y0–$y1", upright.copyOfRange(y0 * uw, y1 * uw), band)
+            }
+        }
+    }
+
+    @Test
+    fun `band rows shrink with less memory and never go below the floor`() {
+        val big = NightMerge.bandRowsFor(200L * 1024 * 1024, 6, 3000, 4000, 16)
+        val small = NightMerge.bandRowsFor(40L * 1024 * 1024, 6, 3000, 4000, 16)
+        assertEquals(true, small < big)
+        assertEquals(32, NightMerge.bandRowsFor(1L, 6, 3000, 4000, 16))
+        assertEquals(4000, NightMerge.bandRowsFor(Long.MAX_VALUE / 2, 2, 3000, 4000, 0))
+    }
+
+    @Test
+    fun `proxy shift finds a known offset`() {
+        val w = 40
+        val h = 30
+        val random = java.util.Random(3)
+        val reference = FloatArray(w * h) { random.nextFloat() * 255f }
+        // candidate(x, y) = reference(x - 2, y + 3): aligning it needs dx = 2, dy = -3.
+        val candidate = FloatArray(w * h) { i ->
+            val x = (i % w - 2).coerceIn(0, w - 1)
+            val y = (i / w + 3).coerceIn(0, h - 1)
+            reference[y * w + x]
+        }
+        assertEquals(2 to -3, NightMerge.proxyShift(reference, candidate, w, h))
+        assertEquals(0 to 0, NightMerge.proxyShift(FloatArray(100), FloatArray(100), 10, 10))
+    }
+
     private fun argb(r: Int, g: Int, b: Int): Int = argb(255, r, g, b)
 
     private fun argb(a: Int, r: Int, g: Int, b: Int): Int =

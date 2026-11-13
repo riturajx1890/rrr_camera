@@ -5,6 +5,7 @@ import android.os.Build
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraExtensionCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -110,10 +111,26 @@ object DeviceCameraCache {
                 sizes,
                 ranges,
                 minFrameDurationNs = { size -> runCatching { map.getOutputMinFrameDuration(MediaRecorder::class.java, Size(size.width, size.height)) }.getOrDefault(0L) },
-                encoderSupports = ::encoderSupports
+                encoderSupports = ::encoderSupports,
+                highSpeedRanges = { size -> highSpeedRanges(map, size) }
             )
         }.filterValues { it.isNotEmpty() }
     }.getOrDefault(emptyMap())
+
+    /**
+     * AE ranges the camera's high-speed session offers at [size] — the only
+     * way to 60 fps on phones whose normal session stops at 30 (the vivo).
+     * Recording through it needs the encoder's frame cap (API 29), so empty
+     * below that.
+     */
+    internal fun highSpeedRanges(map: StreamConfigurationMap, size: PixelSize): List<IntRange> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        return runCatching {
+            val s = Size(size.width, size.height)
+            if (map.highSpeedVideoSizes.none { it == s }) emptyList()
+            else map.getHighSpeedVideoFpsRangesFor(s).map { it.lower..it.upper }
+        }.getOrDefault(emptyList())
+    }
 
     private fun extensionName(extension: Int): String = when (extension) {
         CameraExtensionCharacteristics.EXTENSION_AUTOMATIC -> "AUTOMATIC"

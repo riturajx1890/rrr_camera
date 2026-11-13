@@ -101,12 +101,11 @@ class AppContainer(context: Context) {
     val sceneClassifier by lazyScene
     val skinSegmenter by lazySkin
 
-    // Off (plan PLAN_SKIN_AND_ZOOM Z1.1): SuperResEngine works on a 400×300
-    // copy of the whole photo and saves its 1600×1200 upscale, so zoomed
-    // photos got invented detail from a tiny image — the same failure as
-    // MIRNet in Night. CapturePhotoUseCase keeps the plain crop + clean-up
-    // until multi-frame zoom (Z1.2) or a native-resolution version (Z1.3).
-    // Set SUPER_RES_ENABLED to bring it back for comparisons.
+    // Off (plan PLAN_SKIN_AND_ZOOM Z1.1): the old engine upscaled a 400×300
+    // copy of the whole photo. It now works on the crop's real sensor pixels
+    // (design-review plan Phase 5.3, upscaleNative), but stays off until the
+    // debug benchmark against Lanczos-3 shows it's worth the seconds. Set
+    // SUPER_RES_ENABLED in a debug build to run that comparison.
     private val lazySuperRes = lazy {
         when {
             !SUPER_RES_ENABLED || deviceTier == DeviceTier.LOW -> null
@@ -115,9 +114,8 @@ class AppContainer(context: Context) {
     }
     val superResEngine by lazySuperRes
 
-    // The Night merge holds one full-res pixel array per frame, so LOW tier
-    // is capped at 4 frames (design doc 03 §3.3); others are trimmed to the
-    // free heap at merge time (nightFramesThatFit).
+    // LOW tier takes 4 Night frames (design doc 03 §3.3). When the full-frame
+    // merge can't hold every frame, the tiled merge (plan Phase 5.2) runs instead.
     val maxNightFrames by lazy { if (deviceTier == DeviceTier.LOW) 4 else 12 }
 
     /**

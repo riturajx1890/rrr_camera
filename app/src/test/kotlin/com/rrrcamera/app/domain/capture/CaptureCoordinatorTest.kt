@@ -13,27 +13,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Taking frames vs processing them (design doc 03 §3.5), with both halves held or failed at will. */
+private const val MB = 1024L * 1024L
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class CaptureCoordinatorTest {
 
     /** One shot whose two halves the test finishes when it chooses. */
-    private class Shot(val result: String) {
+    private class Shot(val result: String, val bytes: Long = 4 * MB) {
         val frames = CompletableDeferred<Unit>()
         val saved = CompletableDeferred<Unit>()
         var processed = false
-        val acquire: suspend () -> Unsaved<String> = {
+        val acquire: suspend () -> Taken<String> = {
             frames.await()
-            val unsaved: Unsaved<String> = {
+            Taken(bytes) {
                 processed = true
                 saved.await()
                 result
             }
-            unsaved
         }
     }
 
-    private fun TestScope.coordinator(maxUnsaved: Int = 2) =
-        CaptureCoordinator<String>(backgroundScope, StandardTestDispatcher(testScheduler), maxUnsaved)
+    private fun TestScope.coordinator(maxShots: Int = 2, maxBytes: Long = 64 * MB) =
+        CaptureCoordinator<String>(backgroundScope, QueueLimits(maxBytes, maxShots), StandardTestDispatcher(testScheduler))
 
     @Test
     fun `the shutter is free again once the frames are in, while processing still runs`() = runTest {
@@ -66,7 +67,7 @@ class CaptureCoordinatorTest {
 
     @Test
     fun `shots are processed one at a time, in order`() = runTest {
-        val c = coordinator(maxUnsaved = 3)
+        val c = coordinator(maxShots = 3)
         val first = Shot("first")
         val second = Shot("second")
         first.frames.complete(Unit)
@@ -89,7 +90,7 @@ class CaptureCoordinatorTest {
 
     @Test
     fun `too many unsaved shots make the shutter wait until one is saved`() = runTest {
-        val c = coordinator(maxUnsaved = 2)
+        val c = coordinator(maxShots = 2)
         val shots = listOf(Shot("1"), Shot("2"))
         shots.forEach { shot ->
             shot.frames.complete(Unit)
@@ -103,6 +104,43 @@ class CaptureCoordinatorTest {
         shots[0].saved.complete(Unit)
         runCurrent()
         assertTrue(c.canShoot.value)
+    }
+
+    @Test
+    fun `big waiting bursts pause the shutter before the shot count does`() = runTest {
+        val c = coordinator(maxShots = 6, maxBytes = 64 * MB)
+        val night = Shot("night", bytes = 50 * MB).apply { frames.complete(Unit) }
+        c.submit("night", night.acquire)
+        runCurrent()
+        assertTrue("50 of 64 MB waiting: still room", c.canShoot.value)
+        val second = Shot("night 2", bytes = 50 * MB).apply { frames.complete(Unit) }
+        c.submit("night 2", second.acquire)
+        runCurrent()
+        assertTrue(c.isWaitingForProcessing.value)
+        assertFalse(c.submit("3", Shot("3").acquire))
+
+        night.saved.complete(Unit)
+        runCurrent()
+        assertTrue("its bytes are released once saved", c.canShoot.value)
+    }
+
+    @Test
+    fun `many small photos fit where the old two-shot limit stopped them`() = runTest {
+        val c = coordinator(maxShots = 6, maxBytes = 64 * MB)
+        repeat(5) { i ->
+            val shot = Shot("$i").apply { frames.complete(Unit) }
+            assertTrue("photo $i accepted", c.submit("$i", shot.acquire))
+            runCurrent()
+        }
+        assertEquals(5, c.processingCount.value)
+        assertTrue(c.canShoot.value)
+    }
+
+    @Test
+    fun `the byte limit follows the heap within its bounds`() {
+        assertEquals(16 * MB, QueueLimits.forHeap(64 * MB).maxBytes)
+        assertEquals(512 * MB * 12 / 100, QueueLimits.forHeap(512 * MB).maxBytes)
+        assertEquals(96 * MB, QueueLimits.forHeap(2048 * MB).maxBytes)
     }
 
     @Test
@@ -121,8 +159,7 @@ class CaptureCoordinatorTest {
     fun `a processing failure is reported and the next shot still saves`() = runTest {
         val c = coordinator()
         c.submit("bad") {
-            val unsaved: Unsaved<String> = { error("out of memory") }
-            unsaved
+            Taken(0L) { error("out of memory") }
         }
         runCurrent()
         assertEquals("bad", c.failure.value?.name)

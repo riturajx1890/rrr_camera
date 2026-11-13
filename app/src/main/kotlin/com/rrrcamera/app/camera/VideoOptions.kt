@@ -26,17 +26,30 @@ object VideoOptions {
         recorderSizes: List<PixelSize>,
         fpsRanges: List<IntRange>,
         minFrameDurationNs: (PixelSize) -> Long,
-        encoderSupports: (width: Int, height: Int, fps: Int) -> Boolean
+        encoderSupports: (width: Int, height: Int, fps: Int) -> Boolean,
+        highSpeedRanges: (PixelSize) -> List<IntRange> = { emptyList() }
     ): Map<VideoQuality, List<Int>> = VideoQuality.entries.mapNotNull { quality ->
         val size = recorderSizes.firstOrNull { it.width == quality.width && it.height == quality.height } ?: return@mapNotNull null
         val minFrame = minFrameDurationNs(size)
         val rates = FRAME_RATES.filter { fps ->
-            fpsRanges.any { fps in it } &&
-                (minFrame <= 0L || minFrame <= 1_000_000_000L / fps + FRAME_TIME_SLACK_NS) &&
-                encoderSupports(quality.width, quality.height, fps)
+            val normal = fpsRanges.any { fps in it } &&
+                (minFrame <= 0L || minFrame <= 1_000_000_000L / fps + FRAME_TIME_SLACK_NS)
+            val highSpeed = !normal && highSpeedRange(fps, highSpeedRanges(size)) != null
+            (normal || highSpeed) && encoderSupports(quality.width, quality.height, fps)
         }
         if (rates.isEmpty()) null else quality to rates
     }.toMap()
+
+    /**
+     * The high-speed (constrained session) AE range to record [fps] with, when
+     * the normal session can't: many phones (the vivo among them) list 60 fps
+     * only there, as variable ranges like 60–120. A fixed [fps, fps] range is
+     * best; else the range starting at [fps] with the lowest top, so the
+     * sensor never runs slower than [fps] and the encoder drops the surplus
+     * frames (VideoRecorder caps it at [fps]). Null when none starts at [fps].
+     */
+    fun highSpeedRange(fps: Int, ranges: List<IntRange>): IntRange? =
+        ranges.filter { it.first == fps && it.last >= fps }.minByOrNull { it.last }
 
     /**
      * What to record when the user chose [quality] at [fps] on a camera with

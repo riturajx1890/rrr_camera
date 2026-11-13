@@ -1,5 +1,6 @@
 package com.rrrcamera.app.domain.usecase
 
+import com.rrrcamera.app.domain.capture.CaptureTrace
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -7,6 +8,7 @@ import android.util.Log
 import com.rrrcamera.app.camera.FilterRenderer
 import com.rrrcamera.app.camera.decodeUprightJpeg
 import com.rrrcamera.app.camera.sampleSizeFor
+import com.rrrcamera.app.domain.capture.Taken
 import kotlinx.coroutines.Dispatchers
 import com.rrrcamera.app.data.model.MediaItem
 import com.rrrcamera.app.data.repository.GalleryRepository
@@ -34,9 +36,31 @@ data class CaptureOutcome(val photo: MediaItem.Photo, val depthPreview: Bitmap? 
  * soon as one exists; [process] decodes, runs the mode's stages, saves once
  * and publishes, off the camera.
  */
-fun interface PendingShot {
-    suspend fun process(): CaptureOutcome
+typealias PendingShot = Taken<CaptureOutcome>
+
+private const val MB = 1024L * 1024L
+
+/** Java heap that can still be allocated (pixel arrays live there; decoded bitmaps don't, on API 26+). */
+internal fun freeHeapBytes(): Long {
+    val runtime = Runtime.getRuntime()
+    return runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
 }
+
+/** Pixel count of a JPEG, from its header only. */
+internal fun jpegPixels(jpeg: ByteArray): Long {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    return bounds.outWidth.toLong() * bounds.outHeight
+}
+
+// Java-heap working sets per pixel, measured from the code: CleanPhoto holds
+// the input and output ARGB arrays (8 B/px; its strips are small); HDR
+// fusion holds 3 frame arrays, the output and 3 luma bytes (19 B/px).
+internal const val CLEAN_BYTES_PER_PIXEL = 8L
+internal const val HDR_FUSE_BYTES_PER_PIXEL = 19L
+
+/** Bytes of the HAL JPEGs [frames] hold while they wait to be processed. */
+internal fun heldBytes(frames: List<ByteArray>): Long = frames.sumOf { it.size.toLong() }
 
 /** The HAL JPEG as an upright bitmap, decoded on Default — never on the camera thread (doc 03 P6). */
 internal suspend fun decodeFrame(jpeg: ByteArray): Bitmap = withContext(Dispatchers.Default) {
@@ -115,16 +139,24 @@ internal suspend fun GalleryRepository.discard(uri: Uri) {
  * the stage is dropped and null returned, so the caller keeps the stage's
  * input — the user always gets a photo. Cancellation is never swallowed.
  */
-internal suspend fun <T> stageOrNull(name: String, block: suspend () -> T): T? =
-    try {
+internal suspend fun <T> stageOrNull(name: String, needsBytes: Long = 0L, block: suspend () -> T): T? {
+    // Doc 03 §3.3: a stage that can't fit is skipped up front, not run into
+    // an OutOfMemoryError (which can hit any thread, not just this one).
+    val free = freeHeapBytes()
+    if (needsBytes > free) {
+        Log.w(TAG, "$name skipped: needs ${needsBytes / MB} MB, ${free / MB} MB free")
+        return null
+    }
+    return try {
         val start = System.nanoTime()
-        block().also { Log.i(TAG, "$name: ${(System.nanoTime() - start) / 1_000_000} ms") }
+        CaptureTrace.section("stage:$name") { block() }.also { Log.i(TAG, "$name: ${(System.nanoTime() - start) / 1_000_000} ms") }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
         Log.w(TAG, "$name failed, skipped: $e")
         null
     }
+}
 
 /** True when [this] filter changes pixels. Main is the camera's own rendering (owner decision 2026-10-24). */
 internal fun BaseFilter?.isLook(): Boolean = this != null && id != MainProfile.id

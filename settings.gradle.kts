@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "rrr_camera"
 include(":app")
+include(":benchmark")

@@ -63,13 +63,14 @@ class CapturePhotoUseCase(
         if (frames.size < 2) return shotFrom(frames.first(), filter)
         val displayName = "RRR_${System.currentTimeMillis()}"
         val quality = cameraRepository.config.value.jpegQuality
+        val superRes = superResStep(cameraRepository.config.value)
         val skin = skinSegmenter.takeIf { cameraRepository.facesInView > 0 }
-        return PendingShot {
+        return PendingShot(heldBytes(frames)) {
             val merged = stageOrNull("zoom merge") { mergeZoomFrames(frames) }
             val photo = if (merged != null) {
-                galleryRepository.saveProcessed(displayName, develop(merged, null, skin, filter, displayName), exifSource = frames.first(), jpegQuality = quality)
+                galleryRepository.saveProcessed(displayName, develop(merged, superRes, skin, filter, displayName), exifSource = frames.first(), jpegQuality = quality)
             } else {
-                galleryRepository.saveDeveloped(displayName, frames.first(), quality) { decoded -> develop(decoded, null, skin, filter, displayName) }
+                galleryRepository.saveDeveloped(displayName, frames.first(), quality) { decoded -> develop(decoded, superRes, skin, filter, displayName) }
             }
             CaptureOutcome(photo)
         }
@@ -111,11 +112,11 @@ class CapturePhotoUseCase(
         // Everything the stages need is read now, at the shutter, not when processing runs later.
         val displayName = "RRR_${System.currentTimeMillis()}"
         val config = cameraRepository.config.value
-        val superRes = superResEngine.takeIf { superResApplies(digitalZoom(config)) }
+        val superRes = superResStep(config)
         val quality = config.jpegQuality
         // Skin work only when the camera saw a face at the shutter (S2): no cost on other shots.
         val skin = skinSegmenter.takeIf { cameraRepository.facesInView > 0 }
-        return PendingShot {
+        return PendingShot(jpeg.size.toLong()) {
             CaptureOutcome(galleryRepository.saveDeveloped(displayName, jpeg, quality) { decoded -> develop(decoded, superRes, skin, filter, displayName) })
         }
     }
@@ -126,7 +127,7 @@ class CapturePhotoUseCase(
      * and brighter, with the same real detail (owner decision 2026-10-24,
      * kept over passthrough in Phase 4.3). A stage that fails is skipped.
      */
-    private suspend fun develop(decoded: Bitmap, superRes: SuperResEngine?, skin: SkinSegmenter?, filter: BaseFilter?, name: String): Bitmap {
+    private suspend fun develop(decoded: Bitmap, superRes: SuperResStep?, skin: SkinSegmenter?, filter: BaseFilter?, name: String): Bitmap {
         var photo = decoded
         // S2/S3: find the skin on the uncleaned frame, then let the clean-up
         // treat it gently (and lift a backlit face). Debug builds also save
@@ -135,9 +136,9 @@ class CapturePhotoUseCase(
         val skinPlan = skin?.let { segmenter ->
             stageOrNull("skin") { segmenter.analyse(photo) }?.also { plan -> segmenter.saveDebugOverlay(photo, plan.mask, name) }
         }
-        stageOrNull("clean") { CleanPhoto.apply(photo, skinPlan) }?.let { cleaned -> photo = replace(photo, cleaned) }
+        stageOrNull("clean", needsBytes = CLEAN_BYTES_PER_PIXEL * photo.width * photo.height) { CleanPhoto.apply(photo, skinPlan) }?.let { cleaned -> photo = replace(photo, cleaned) }
         if (superRes != null) {
-            stageOrNull("super-res") { superRes.upscale(photo) }?.let { upscaled -> photo = replace(photo, upscaled) }
+            stageOrNull("super-res") { superRes.engine.upscaleNative(photo, superRes.digitalZoom) }?.let { upscaled -> photo = replace(photo, upscaled) }
         }
         return applyLook(photo, filter)
     }
@@ -148,6 +149,15 @@ class CapturePhotoUseCase(
     }
 
     suspend operator fun invoke(filter: BaseFilter?): Result<CaptureOutcome> = runCatching { acquire(filter).process() }
+
+    /** Super-resolution for this shot, read at the shutter: only past [superResApplies]' zoom, and only when the engine exists (off by default, plan Phase 5.3). */
+    private fun superResStep(config: CameraConfig): SuperResStep? {
+        val engine = superResEngine ?: return null
+        val zoom = digitalZoom(config)
+        return if (superResApplies(zoom)) SuperResStep(engine, zoom) else null
+    }
+
+    private class SuperResStep(val engine: SuperResEngine, val digitalZoom: Float)
 
     /** How far the shot is cropped beyond the physical lens that's open (1 = no digital zoom). */
     private fun digitalZoom(config: CameraConfig): Float {
